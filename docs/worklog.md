@@ -57,3 +57,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: tmp/handoff/P0.S4.T1.md
 - commit: 4443ae8f59e104c38276405acd978f55075ff025
 - notes: registers only in src/; test seams behind WS_HAL_STM32F7_HOST_FAKE in public headers (documented deviation — fixed 10-file surface); VERIFY note: memory map/clock tree provisional until pin-map verification
+
+## P0.S3.T2 — base library ws-bus-embedded-c (workshop)
+- date: 2026-11-08
+- outcome: done
+- tests: standalone ctest 1/1 — "bus_test: 158 checks, 0 failures" (main agent independently verified green out-of-tree); external include check OK
+- handoff: tmp/handoff/P0.S3.T2.md
+- commit: 23b67ecee22086c9478f1b8683b66f3e0d62d10f
+- notes: static-only allocation; publish_from_isr never runs handlers; time source injected (steerable fake in tests); promotion to ws-base-libs blocked on org creation
