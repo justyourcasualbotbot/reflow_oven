@@ -49,3 +49,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: tmp/handoff/P0.S3.T1.md
 - commit: 083bf171ae184840b2c95aa3f8e35ab394d52050
 - notes: promotion to ws-base-libs BLOCKED on org creation (lead action); /tmp does not persist across executor tool calls — verify in single combined commands
+
+## P0.S4.T1 — ws-hal-stm32f7-embedded-c: rcc + gpio (workshop)
+- date: 2026-11-08
+- outcome: done
+- tests: standalone ctest 2/2 — gpio_test 53 checks, rcc_test 59 checks, 0 failures (main agent independently verified 2/2 out-of-tree); external include check OK; CMSIS-stub syntax pass caught+fixed missing stddef.h
+- handoff: tmp/handoff/P0.S4.T1.md
+- commit: 4443ae8f59e104c38276405acd978f55075ff025
+- notes: registers only in src/; test seams behind WS_HAL_STM32F7_HOST_FAKE in public headers (documented deviation — fixed 10-file surface); VERIFY note: memory map/clock tree provisional until pin-map verification
