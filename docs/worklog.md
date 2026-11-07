@@ -33,3 +33,19 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: tmp/handoff/P0.S2.T1.md
 - commit: d33407b6c80c24762bff28be91a1f0f5421b7235 (P0.S2.T1 scaffold commit)
 - notes: CMSIS pins verified v6.4.0 / v1.2.10; startup is per-device (gcc/startup_stm32f746xx.s); memory map values PROVISIONAL pending datasheet verification
+
+## P0.S1.T2 — workspaces repo + stm32/ workspace
+- date: 2026-11-08
+- outcome: done (environment work, main-agent executed — deviation recorded in handoff)
+- tests: image build ×2 green (baked cross-compile smoke), container smoke: gcc 13.2.1 cross-compile, OpenOCD 0.12.0, mounts + marker verified
+- handoff: tmp/handoff/P0.S1.T2.md
+- commit: n/a (environment, outside the project repo)
+- notes: run.sh hardened twice (TTY, bash -c dispatch); GitHub push target awaits lead
+
+## P0.S3.T1 — base library ws-error-embedded-c (workshop)
+- date: 2026-11-08
+- outcome: done
+- tests: standalone host build clean (-Wall -Wextra -Werror); ctest 1/1; "error_test: 53 checks, 0 failures" (verified independently by main agent too); external consumer include compiles
+- handoff: tmp/handoff/P0.S3.T1.md
+- commit: 083bf171ae184840b2c95aa3f8e35ab394d52050
+- notes: promotion to ws-base-libs BLOCKED on org creation (lead action); /tmp does not persist across executor tool calls — verify in single combined commands
