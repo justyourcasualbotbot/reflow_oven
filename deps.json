@@ -1,0 +1,20 @@
+{
+  "third_party": {
+    "dir": "third_party/",
+    "search_paths": [],
+    "external_libs": {
+      "CMSIS_6": {
+        "type": "git",
+        "url": "https://github.com/ARM-software/CMSIS_6",
+        "ref": "v6.4.0"
+      },
+      "cmsis_device_f7": {
+        "type": "git",
+        "url": "https://github.com/STMicroelectronics/cmsis_device_f7",
+        "ref": "v1.2.10"
+      }
+    },
+    "downloaded_libs": {},
+    "system_packages": {}
+  }
+}

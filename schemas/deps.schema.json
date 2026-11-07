@@ -1,0 +1,133 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://reflow-oven.local/schemas/deps.schema.json",
+  "title": "reflow_oven dependency manifest",
+  "description": "Schema for deps.json. Validates the third_party manifest: one directory, search paths, and three libraries maps (external_libs, downloaded_libs, system_packages).",
+  "type": "object",
+  "required": ["third_party"],
+  "additionalProperties": false,
+  "properties": {
+    "third_party": {
+      "type": "object",
+      "required": ["dir", "search_paths", "external_libs", "downloaded_libs", "system_packages"],
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Directory (project-root-relative) where third-party sources are obtained."
+        },
+        "search_paths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Extra include/library search paths (may be empty)."
+        },
+        "external_libs": {
+          "type": "object",
+          "description": "Externally hosted libraries obtained at configure time.",
+          "additionalProperties": { "$ref": "#/definitions/fetched_entry" }
+        },
+        "downloaded_libs": {
+          "type": "object",
+          "description": "Downloaded libraries (same entry shape as external_libs).",
+          "additionalProperties": { "$ref": "#/definitions/fetched_entry" }
+        },
+        "system_packages": {
+          "type": "object",
+          "description": "Packages provided by the host system via find_package, with optional fetch fallback.",
+          "additionalProperties": { "$ref": "#/definitions/system_package_entry" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "git_ref": {
+      "description": "A pinned git ref or tag. Exactly one of ref/tag must be present on the entry.",
+      "type": "string",
+      "minLength": 1
+    },
+    "fetched_entry": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["submodule", "git", "fetchcontent"]
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Repository URL. Required for type git|fetchcontent."
+        },
+        "ref": { "$ref": "#/definitions/git_ref" },
+        "tag": { "$ref": "#/definitions/git_ref" },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Checkout path (project-root-relative). Required for type submodule."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["git", "fetchcontent"] } } },
+          "then": {
+            "required": ["type", "url"],
+            "oneOf": [
+              { "required": ["ref"], "not": { "required": ["tag"] } },
+              { "required": ["tag"], "not": { "required": ["ref"] } }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "submodule" } } },
+          "then": { "required": ["type", "path"] }
+        }
+      ]
+    },
+    "system_package_entry": {
+      "type": "object",
+      "required": ["package"],
+      "additionalProperties": false,
+      "properties": {
+        "package": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name passed to find_package()."
+        },
+        "version": {
+          "type": "string",
+          "description": "Minimum version requested from find_package()."
+        },
+        "components": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Components requested from find_package()."
+        },
+        "fallback": {
+          "type": "object",
+          "required": ["type", "url"],
+          "additionalProperties": false,
+          "description": "Used when find_package() fails: obtained like a fetched entry.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": ["git", "fetchcontent"]
+            },
+            "url": { "type": "string", "minLength": 1 },
+            "ref": { "$ref": "#/definitions/git_ref" },
+            "tag": { "$ref": "#/definitions/git_ref" }
+          },
+          "allOf": [
+            {
+              "oneOf": [
+                { "required": ["ref"], "not": { "required": ["tag"] } },
+                { "required": ["tag"], "not": { "required": ["ref"] } }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}
