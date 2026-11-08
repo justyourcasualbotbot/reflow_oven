@@ -65,3 +65,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: tmp/handoff/P0.S3.T2.md
 - commit: 23b67ecee22086c9478f1b8683b66f3e0d62d10f
 - notes: static-only allocation; publish_from_isr never runs handlers; time source injected (steerable fake in tests); promotion to ws-base-libs blocked on org creation
+
+## P0.S2.T2 — canonical scripts + CI workflow
+- date: 2026-11-08
+- outcome: done-with-notes
+- tests: dual-path verification green (host + container re-entry): build.sh debug/release, test.sh host tier; lint 0 findings; bash -n all; CI YAML parsed; cache-guard fix verified (stale CMakeCache wiped + reconfigured per environment)
+- handoff: tmp/handoff/P0.S2.T2.md
+- commit: da1c7d4df35e35dc17ff808a4eecfe922cff5107
+- notes: container root-ownership bug found+fixed in run.sh (--user mapping) — environment fix by main agent; LEAD DECISIONS pending: format policy (.clang-format vs reformat), ci.yml OWNER placeholder
