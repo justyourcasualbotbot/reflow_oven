@@ -73,3 +73,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: tmp/handoff/P0.S2.T2.md
 - commit: da1c7d4df35e35dc17ff808a4eecfe922cff5107
 - notes: container root-ownership bug found+fixed in run.sh (--user mapping) — environment fix by main agent; LEAD DECISIONS pending: format policy (.clang-format vs reformat), ci.yml OWNER placeholder
+
+## P0.S4.T2 — ws-hal-stm32f7-embedded-c: timebase + uart console
+- date: 2026-11-08
+- outcome: done-with-notes
+- tests: standalone ctest 4/4 green (gpio 53, rcc 59, timebase 26→27 after fix, uart) — main agent independently verified; register discipline holds (prose-only mentions outside src/); app_main hello path wired; README extended. Two defects found in review and fixed: missing <stddef.h> in fake/timebase_fake.c; timebase_test accumulation assertion vs fake semantics.
+- handoff: tmp/handoff/P0.S4.T2.md (executor report pending — acceptance based on main-agent verification battery)
+- commit: e1b31a81a93f3e62d5e8449b8f7745446c1ce64a
+- notes: on-target flash + console hello ESCALATED to the bench (lead) — gate-4 item; VERIFY notes carry provisional clock/memory values
