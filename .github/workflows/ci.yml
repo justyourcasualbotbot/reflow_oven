@@ -1,0 +1,52 @@
+# .github/workflows/ci.yml — reflow_oven CI gates (push + PR).
+#
+# Wiring rule: every gate is invoked through the canonical scripts
+# (scripts/*.sh) inside the ws-workspaces stm32 image — the identical entry
+# points a human or an agent uses. The scripts' container guard is satisfied
+# by running them with WS_WORKSPACE=stm32 inside `docker run`, so no run.sh /
+# docker.sock plumbing is needed here.
+#
+# Gates per the testing spec (fail fast — any failing step aborts the job):
+#   Gate 1 (build):        scripts/build.sh debug + scripts/build.sh release
+#   Gate 2 (unit):         scripts/test.sh (host tier) + scripts/lint.sh
+#   Gate 3 (integration):  hardware gates (flash.sh / monitor.sh /
+#                          test.sh --on-target) — never run in CI (no device)
+#   Gate 4 (user test):    manual human test — never run in CI
+
+name: ci
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: build / test / lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout reflow_oven
+        uses: actions/checkout@v4
+
+      - name: Checkout ws-workspaces
+        uses: actions/checkout@v4
+        with:
+          # TODO(lead): replace OWNER with the GitHub org/user that hosts the
+          # ws-workspaces repository (add a token secret here if it is private).
+          repository: "OWNER/ws-workspaces"
+          path: ws-workspaces
+
+      - name: Build workspace image (ws-workspaces-stm32:latest)
+        run: docker build -t ws-workspaces-stm32:latest ws-workspaces/stm32
+
+      - name: "Gate 1: build (debug)"
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e WS_WORKSPACE=stm32 ws-workspaces-stm32:latest bash scripts/build.sh debug
+
+      - name: "Gate 1: build (release)"
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e WS_WORKSPACE=stm32 ws-workspaces-stm32:latest bash scripts/build.sh release
+
+      - name: "Gate 2: unit tests (host tier)"
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e WS_WORKSPACE=stm32 ws-workspaces-stm32:latest bash scripts/test.sh
+
+      - name: "Gate 2: lint (clang-tidy)"
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e WS_WORKSPACE=stm32 ws-workspaces-stm32:latest bash scripts/lint.sh
