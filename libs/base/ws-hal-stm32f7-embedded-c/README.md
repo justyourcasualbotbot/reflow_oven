@@ -2,8 +2,9 @@
 
 The family's HAL base library for the STM32F7 family — **workshop copy** (not
 yet promoted; the project's build never consumes `libs/base/`). This deliverable
-covers `rcc` (clocks) and `gpio` (pins); later peripherals (`uart`, `spi`,
-`timer`, ...) follow the same pattern.
+covers `rcc` (clocks), `gpio` (pins), `timebase` (microseconds since boot +
+delays), and `uart` (the write-oriented console seam); later peripherals
+(`spi`, `timer`, ...) follow the same pattern.
 
 **The rule:** this library is the ONLY place register access is allowed.
 Systems see *config → init → interface*: users state pins and frequencies in
@@ -16,8 +17,9 @@ nothing else from ST — no vendor HAL/LL.
 > headers; the memory map and clock-tree specifics get checked against the
 > datasheet (in the shared docs store) during the pin-map verification task.
 
-Errors are typed values (`ws_rcc_error_t`, `ws_gpio_error_t`; `WS_*_OK = 0`,
-specific non-zero codes). Messages come from `ws_*_error_message()` and are
+Errors are typed values (`ws_rcc_error_t`, `ws_gpio_error_t`,
+`ws_timebase_error_t`, `ws_uart_error_t`; `WS_*_OK = 0`, specific non-zero
+codes). Messages come from `ws_*_error_message()` and are
 static string literals — never copied, never heap.
 
 ## Quick start — config → init → interface
@@ -55,6 +57,42 @@ void app_main(void)
     ws_gpio_toggle(&led);
     bool level = false;
     (void)ws_gpio_read(&led, &level);
+}
+```
+
+```c
+#include <ws/hal/stm32f7/timebase.h>
+#include <ws/hal/stm32f7/uart.h>   /* uart.h includes gpio.h itself */
+
+/* 1. CONFIG — the CPU clock and the console as const tables. */
+static const ws_timebase_cfg_t k_timebase_cfg = {
+    .sysclk_hz = 216000000u,
+};
+
+static const ws_uart_cfg_t k_uart_cfg = {
+    .baud   = 115200u,
+    .tx_pin = { .port = WS_GPIO_PORT_A, .pin = 9 },   /* USART1 TX */
+    .rx_pin = { .port = WS_GPIO_PORT_B, .pin = 7 },   /* USART1 RX */
+    .af     = 7,
+};
+
+/* 2. INIT — the library derives SysTick and the baud divider + pin mux. */
+void console_hello(void)
+{
+    if (ws_timebase_init(&k_timebase_cfg) != WS_TIMEBASE_OK) {
+        return;
+    }
+    if (ws_uart_init(&k_uart_cfg) != WS_UART_OK) {
+        return;
+    }
+
+    /* 3. INTERFACE — the write surface the printf/str seam will sit on. */
+    (void)ws_uart_write_str("reflow_oven: hello world\n");
+    ws_time_delay_ms(100);          /* microseconds since boot: ws_time_us() */
+    uint8_t b;
+    if (ws_uart_read_byte(&b)) {    /* non-blocking; false when no data */
+        (void)b;
+    }
 }
 ```
 

@@ -9,7 +9,7 @@ cmake_minimum_required(VERSION 3.21)
 
 project(ws-hal-stm32f7-embedded-c
         VERSION 0.1.0
-        DESCRIPTION "ws HAL base library for STM32F7: rcc + gpio"
+        DESCRIPTION "ws HAL base library for STM32F7: rcc + gpio + timebase + uart"
         LANGUAGES C)
 
 # C17 + strict warnings everywhere (host library, tests, cross-check alike).
@@ -41,7 +41,9 @@ endif()
 if(WS_HAL_STM32F7_USE_FAKE)
     add_library(ws-hal-stm32f7-embedded-c
                 fake/rcc_fake.c
-                fake/gpio_fake.c)
+                fake/gpio_fake.c
+                fake/timebase_fake.c
+                fake/uart_fake.c)
     # Test seams in the public headers compile only for the fake build.
     target_compile_definitions(ws-hal-stm32f7-embedded-c
                                PUBLIC WS_HAL_STM32F7_HOST_FAKE)
@@ -53,7 +55,9 @@ else()
     endif()
     add_library(ws-hal-stm32f7-embedded-c
                 src/rcc.c
-                src/gpio.c)
+                src/gpio.c
+                src/timebase.c
+                src/uart.c)
     target_compile_definitions(ws-hal-stm32f7-embedded-c PRIVATE STM32F746xx)
     target_include_directories(ws-hal-stm32f7-embedded-c PRIVATE ${_ws_cmsis_dirs})
 endif()
@@ -65,7 +69,7 @@ target_include_directories(ws-hal-stm32f7-embedded-c PUBLIC
 # --- standalone host tests via ctest (fake build only; zero external deps) ---
 if(WS_HAL_STM32F7_USE_FAKE)
     enable_testing()
-    foreach(_unit gpio rcc)
+    foreach(_unit gpio rcc timebase uart)
         add_executable(${_unit}_test tests/${_unit}_test.c)
         target_link_libraries(${_unit}_test PRIVATE ws-hal-stm32f7-embedded-c)
         add_test(NAME ${_unit}_test COMMAND ${_unit}_test)
@@ -82,7 +86,7 @@ if(WS_ARM_NONE_EABI_GCC AND _ws_cmsis_dirs)
         list(APPEND _ws_cross_incs "-I${_dir}")
     endforeach()
     set(_ws_cross_objs)
-    foreach(_src rcc gpio)
+    foreach(_src rcc gpio timebase uart)
         set(_obj "${_ws_cross_out}/${_src}.o")
         add_custom_command(
             OUTPUT "${_obj}"
@@ -97,6 +101,8 @@ if(WS_ARM_NONE_EABI_GCC AND _ws_cmsis_dirs)
             DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${_src}.c"
                     "${CMAKE_CURRENT_SOURCE_DIR}/include/ws/hal/stm32f7/rcc.h"
                     "${CMAKE_CURRENT_SOURCE_DIR}/include/ws/hal/stm32f7/gpio.h"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include/ws/hal/stm32f7/timebase.h"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include/ws/hal/stm32f7/uart.h"
             COMMENT "ws-hal-stm32f7 cross-check: src/${_src}.c for Cortex-M7"
             VERBATIM)
         list(APPEND _ws_cross_objs "${_obj}")
