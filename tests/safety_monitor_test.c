@@ -421,6 +421,7 @@ static void test_staleness_clear_guards_and_uint32_wrap(void)
     s_sim_us = UINT64_C(1200000);
     s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_OVERTEMP, WS_ROLE_OPERATOR);
     TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_EQUAL_INT32(24000, s_safety.last_valid_temp_centi_c);
     TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
     TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
 
@@ -445,6 +446,7 @@ static void test_staleness_clear_guards_and_uint32_wrap(void)
         WS_OK(ws_bus_publish(&s_bus, &thdr, &stale_cool, (uint16_t)sizeof(stale_cool))));
     s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_NONE, WS_ROLE_OPERATOR);
     TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_EQUAL_INT32(24000, s_safety.last_valid_temp_centi_c);
     TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
     TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
 

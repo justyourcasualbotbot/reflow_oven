@@ -280,9 +280,9 @@ ws_temp_sampling_error_t ws_temp_sampling_step(ws_temp_sampling_t *sys, bool *ou
         const ws_temp_centi_c_t calibrated = raw.thermocouple_centi_c + sys->cfg.cal_offset_centi_c;
         bool is_spike = false;
         if (sys->cfg.max_step_centi_c > 0 && sys->has_valid_sample) {
-            const uint32_t valid_gap_ms = (uint32_t)(now_ms - sys->last_valid_sample_ms);
-            /* Only apply single-step spike rejection on contiguous samples; long gaps re-anchor. */
-            if (valid_gap_ms <= (sys->cfg.sample_period_ms * 2u)) {
+            /* Check step-to-step sampling gap (has_valid_sample implies has_sampled). */
+            const uint32_t sample_gap_ms = (uint32_t)(now_ms - sys->last_sample_ms);
+            if (sample_gap_ms <= (sys->cfg.sample_period_ms * 2u)) {
                 const int64_t diff = (int64_t)calibrated - (int64_t)sys->last_valid_raw_centi_c;
                 const int64_t abs_diff = (diff < 0) ? -diff : diff;
                 if (abs_diff > (int64_t)sys->cfg.max_step_centi_c) {
@@ -310,7 +310,6 @@ ws_temp_sampling_error_t ws_temp_sampling_step(ws_temp_sampling_t *sys, bool *ou
             msg.validity = (uint8_t)WS_TEMP_VALID;
             msg.temp_centi_c = s_filter_push(sys, calibrated);
             sys->last_valid_raw_centi_c = calibrated;
-            sys->last_valid_sample_ms = now_ms;
             sys->has_valid_sample = true;
             sys->consecutive_spikes = 0u;
             s_update_health(sys, WS_HEALTH_HEALTHY, "sampling active", now_ms);

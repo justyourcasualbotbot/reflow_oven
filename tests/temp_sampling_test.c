@@ -257,15 +257,16 @@ static void test_fault_classification_and_spi_path(void)
     TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);
     TEST_ASSERT_EQUAL_INT32(12000, msg.temp_centi_c);
 
-    /* Sustained +80 C plateau shift across WS_TEMP_SPIKE_REBASE_COUNT re-anchors cleanly. */
+    /* Sustained +80 C plateau shift with realistic 110 ms loop jitter: spikes #1 and #2 stay
+     * rejected even though cumulative elapsed > 200 ms, and spike #3 hits REBASE_COUNT cleanly. */
     s_reader.tc_centi_c = 20000;
     for (uint8_t i = 0u; i < (WS_TEMP_SPIKE_REBASE_COUNT - 1u); ++i) {
-        s_sim_us += UINT64_C(100000);
+        s_sim_us += UINT64_C(110000);
         TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
         TEST_ASSERT_TRUE(s_pop_sample(&msg));
         TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_FAULT_NOISE, msg.validity);
     }
-    s_sim_us += UINT64_C(100000);
+    s_sim_us += UINT64_C(110000);
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
     TEST_ASSERT_TRUE(s_pop_sample(&msg));
     TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);

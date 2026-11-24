@@ -75,7 +75,6 @@ typedef struct {
     bool has_valid_sample;
     uint8_t consecutive_spikes;
     ws_time_ms_t last_sample_ms;
-    ws_time_ms_t last_valid_sample_ms;
     ws_temp_centi_c_t last_valid_raw_centi_c;
     ws_temp_sample_msg_t last_sample;
     ws_health_status_t health;
