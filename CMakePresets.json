@@ -7,9 +7,9 @@
   },
   "configurePresets": [
     {
-      "name": "debug",
+      "name": "host-debug",
       "displayName": "Host debug build",
-      "description": "Native host build with debug info; build dir build/debug",
+      "description": "Native host debug build with fake HAL and Unity tests",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
@@ -19,9 +19,9 @@
       }
     },
     {
-      "name": "release",
+      "name": "host-release",
       "displayName": "Host release build",
-      "description": "Native host build optimized; build dir build/release",
+      "description": "Native host release build with fake HAL and Unity tests",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
@@ -29,32 +29,48 @@
         "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-host.cmake",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
+    },
+    {
+      "name": "target-debug",
+      "displayName": "Target STM32F746 debug build",
+      "description": "Cross-compiled ARM Cortex-M7 (fpv5-sp-d16) debug firmware ELF",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-arm-none-eabi.cmake",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "target-release",
+      "displayName": "Target STM32F746 release build",
+      "description": "Cross-compiled ARM Cortex-M7 (fpv5-sp-d16) release firmware ELF",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-arm-none-eabi.cmake",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
     }
   ],
   "buildPresets": [
-    {
-      "name": "debug",
-      "configurePreset": "debug"
-    },
-    {
-      "name": "release",
-      "configurePreset": "release"
-    }
+    { "name": "host-debug", "configurePreset": "host-debug" },
+    { "name": "host-release", "configurePreset": "host-release" },
+    { "name": "target-debug", "configurePreset": "target-debug" },
+    { "name": "target-release", "configurePreset": "target-release" }
   ],
   "testPresets": [
     {
-      "name": "debug",
-      "configurePreset": "debug",
-      "output": {
-        "outputOnFailure": true
-      }
+      "name": "host-debug",
+      "configurePreset": "host-debug",
+      "output": { "outputOnFailure": true }
     },
     {
-      "name": "release",
-      "configurePreset": "release",
-      "output": {
-        "outputOnFailure": true
-      }
+      "name": "host-release",
+      "configurePreset": "host-release",
+      "output": { "outputOnFailure": true }
     }
   ]
 }

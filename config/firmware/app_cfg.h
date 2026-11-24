@@ -1,16 +1,11 @@
-/*
- * config/firmware/app_cfg.h — firmware configuration stub (task P0.S2.T1).
- *
- * Compile-time configuration for the application layer. One stub for now;
- * real configuration (profile selection, limits, timings) lands with the
- * systems layer.
+/**
+ * @file app_cfg.h
+ * @brief Tier-1 compile-time application configuration (embedded_system_spec.md §8).
  */
+#ifndef WS_APP_CFG_H
+#define WS_APP_CFG_H
 
-#ifndef APP_CFG_H
-#define APP_CFG_H
+#define WS_CFG_CONSOLE_ENABLE 1
+#define WS_CFG_CONSOLE_TIMEOUT_MS 100u
 
-/* Console output: 1 = application prints to the console (host stdout;
- * on-target UART console lands in a later task). */
-#define APP_CFG_CONSOLE_ENABLE 1
-
-#endif /* APP_CFG_H */
+#endif /* WS_APP_CFG_H */

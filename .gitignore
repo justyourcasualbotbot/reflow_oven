@@ -1,9 +1,5 @@
-# Build output (all presets: build/debug, build/release, build/<target>, ...)
+# Build output (all presets: build/host-debug, build/host-release, build/target-debug, build/target-release)
 build/
 
-# Agent scratch/handoff area (not part of the deliverable tree)
+# Agent scratch/handoff area (disposable local artifacts, never committed)
 tmp/
-
-# Third-party content: obtained by CMake from deps.json at configure time.
-# Only the manifest (deps.json) and its schema are tracked.
-third_party/*

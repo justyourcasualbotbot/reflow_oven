@@ -1,30 +1,30 @@
 /*
- * boards/stm32f746g_disco/stm32f746xx_flash.ld — minimal linker script.
+ * boards/stm32f746g_disco/stm32f746xx_flash.ld — STM32F746NGH6 linker script.
  *
- * !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
- * PROVISIONAL memory values — VERIFY against the STM32F746xx datasheet
- * (DS10912) / reference manual (RM0385) in a later task:
- *   FLASH  1 MB @ 0x08000000
- *   DTCM  64 KB @ 0x20000000   (reserved; not used by the default layout)
- *   SRAM1 240 KB @ 0x20010000   (default data/bss/heap/stack RAM)
- * Keep in sync with memory_map.h in this directory.
- * !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+ * Verified against STM32F746xx datasheet DS10916 Rev 5 (pp. 1, 15, 109):
+ *   FLASH  1024 KB @ 0x08000000
+ *   DTCM     64 KB @ 0x20000000  (reserved for time-critical data)
+ *   SRAM1   240 KB @ 0x20010000  (default data/bss/stack RAM)
+ *   SRAM2    16 KB @ 0x2004C000  (320 KB total general SRAM)
+ *
+ * Dynamic heap is disabled (_Min_Heap_Size = 0; malloc banned at link time).
+ * libc.a / libm.a / libgcc.a are NOT discarded so newlib-nano and 64-bit
+ * integer helpers link cleanly under --gc-sections.
  */
 
 ENTRY(Reset_Handler)
 
-/* Highest address of the user stack: top of SRAM1. VERIFY */
 _estack = ORIGIN(RAM) + LENGTH(RAM);
 
-/* Minimum sizes required by the application (checked at link time). */
-_Min_Heap_Size = 0x200;   /* 512 bytes */
-_Min_Stack_Size = 0x400;  /* 1 KiB */
+_Min_Heap_Size = 0x0;     /* malloc off (embedded_system_spec §3) */
+_Min_Stack_Size = 0x1000; /* 4 KiB main/ISR stack */
 
 MEMORY
 {
-  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 1024K  /* 1 MB  — VERIFY */
-  DTCM  (rwx) : ORIGIN = 0x20000000, LENGTH = 64K    /* 64 KB — VERIFY, unused */
-  RAM   (rwx) : ORIGIN = 0x20010000, LENGTH = 240K   /* 240 KB SRAM1 — VERIFY */
+  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 1024K
+  DTCM  (rwx) : ORIGIN = 0x20000000, LENGTH = 64K
+  RAM   (rwx) : ORIGIN = 0x20010000, LENGTH = 240K
+  SRAM2 (rwx) : ORIGIN = 0x2004C000, LENGTH = 16K
 }
 
 SECTIONS
@@ -93,7 +93,6 @@ SECTIONS
     PROVIDE_HIDDEN(__fini_array_end = .);
   } >FLASH
 
-  /* Initialized data: VMA in RAM, LMA in FLASH (copied by startup code). */
   _sidata = LOADADDR(.data);
   .data :
   {
@@ -118,7 +117,6 @@ SECTIONS
     __bss_end__ = _ebss;
   } >RAM
 
-  /* Heap/stack reservation: keep at least the minimum sizes free. */
   ._user_heap_stack :
   {
     . = ALIGN(8);
@@ -128,13 +126,6 @@ SECTIONS
     . = . + _Min_Stack_Size;
     . = ALIGN(8);
   } >RAM
-
-  /DISCARD/ :
-  {
-    libc.a(*)
-    libm.a(*)
-    libgcc.a(*)
-  }
 
   .ARM.attributes 0 : { *(.ARM.attributes) }
 }
