@@ -6,7 +6,7 @@ All links are live searches — **DigiKey** and **Mouser** both ship to NZ (watc
 
 ---
 
-## 1. Thermal cut-out — the runaway backstop (H3, fail-safe rule 5)
+## 1. Thermal cut-out — the runaway backstop (H3, fail-safe rule 6)
 
 **Role:** physical last-stop disconnect if the heater is stuck ON (SSR shorted fault, F3/F4 software failures). Mounts on the heater block / oven chassis, wired **in series with the heater** so it opens the mains independent of all firmware.
 
