@@ -396,6 +396,108 @@ static void test_single_handler_fault_command_seam(void)
                           ws_bus_register_command(&s_bus, WS_CMD_RESET_FAULT, &s_obs_queue).code);
 }
 
+/* Edge cases: stale OVERTEMP clear refusal, stale queued sample rejection, stale window,
+ * heater enable blocked during active fault, and uint32_t ms timestamp wrap-around. */
+static void test_staleness_clear_guards_and_uint32_wrap(void)
+{
+    /* 1) Trip F4 OVERTEMP at t=0, then cool sample at t=100ms, then jump +1500ms (stale).
+     * ClearFault(OVERTEMP) MUST be refused because the cool sample is now stale! */
+    s_pub_sample(28500, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+
+    /* HeaterWindowUpdated(on=true) while fault is active must be rejected and force SSR OFF. */
+    s_ssr_on = true;
+    s_pub_window(true, 100u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_FALSE(s_safety.heater_commanded_on);
+
+    /* Publish cool sample at t=100ms, then let clock advance to t=1200ms BEFORE ClearFault. */
+    s_sim_us = UINT64_C(100000);
+    s_pub_sample(24000, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+
+    s_sim_us = UINT64_C(1200000);
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_OVERTEMP, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
+
+    /* 2) Queue a stale cool sample (timestamp = 100ms while now = 2500ms): must NOT allow clear. */
+    s_sim_us = UINT64_C(2500000);
+    const ws_temp_sample_msg_t stale_cool = {
+        .temp_centi_c = 20000,
+        .internal_centi_c = 2500,
+        .sample_time_ms = 100u,
+        .validity = (uint8_t)WS_TEMP_VALID,
+        .fault_flags = 0u,
+        .reserved = 0u,
+    };
+    const ws_msg_header_t thdr = {
+        .type = WS_EVT_TEMPERATURE_SAMPLED,
+        .source = "test_stale",
+        .timestamp_us = 0u,
+        .correlation_id = 0u,
+        .expects_response = false,
+    };
+    TEST_ASSERT_TRUE(
+        WS_OK(ws_bus_publish(&s_bus, &thdr, &stale_cool, (uint16_t)sizeof(stale_cool))));
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_NONE, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
+
+    /* Fresh cool sample at t=2500ms clears both OVERTEMP and SENSOR_STALE. */
+    s_pub_sample(24000, WS_TEMP_VALID, 0u);
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_NONE, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+
+    /* 3) Delayed HeaterWindowUpdated already older than output_timeout_ms trips F5 immediately. */
+    s_sim_us = UINT64_C(10000000); /* 10000 ms */
+    s_pub_sample(10000, WS_TEMP_VALID, 0u);
+    const ws_heater_window_msg_t stale_win = {
+        .output_commanded_on = 1u,
+        .duty_percent = 50u,
+        .window_ms = 2000u,
+        .update_time_ms = 4000u, /* 6000 ms old >= 5000 ms output_timeout_ms */
+    };
+    const ws_msg_header_t whdr = {
+        .type = WS_EVT_HEATER_WINDOW_UPDATED,
+        .source = "test_stale_ctrl",
+        .timestamp_us = 0u,
+        .correlation_id = 0u,
+        .expects_response = false,
+    };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &whdr, &stale_win, (uint16_t)sizeof(stale_win))));
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OUTPUT_TIMEOUT));
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_OUTPUT_TIMEOUT, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+
+    /* 4) uint32_t ms wrap-around (0xFFFFFF9C -> 0x00000032 = +150 ms) keeps F2 fresh and F3 exact.
+     */
+    s_sim_us = (uint64_t)0xFFFFFF9Cu * UINT64_C(1000);
+    s_pub_sample(5000, WS_TEMP_VALID, 0u);
+    s_pub_window(true, 80u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+
+    /* Step +150 ms across 32-bit ms wrap boundary: still fresh, no spurious stale fault. */
+    s_sim_us += UINT64_C(150000);
+    s_pub_sample(5025, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+
+    /* Step +1000 ms across wrapped ms with +6.0 C jump -> F3 trips cleanly across wrap! */
+    s_sim_us += UINT64_C(1000000);
+    s_pub_sample(5625, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -405,5 +507,6 @@ int main(void)
     RUN_TEST(test_f4_overtemp_trips_and_blocks_clear_until_cooled);
     RUN_TEST(test_f5_output_timeout_trips_on_control_stall);
     RUN_TEST(test_single_handler_fault_command_seam);
+    RUN_TEST(test_staleness_clear_guards_and_uint32_wrap);
     return UNITY_END();
 }

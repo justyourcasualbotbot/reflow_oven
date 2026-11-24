@@ -10,7 +10,7 @@
 |---|---|
 | `scripts/test.sh` | Automated host tier: Unity suites (`host-debug`, `host-release`) + standalone base-lib tests. |
 | `scripts/test.sh --sim` | **Interactive host simulator (`reflow_sim`)** — live REPL over the real Phase 0 stack + fake STM32F746 HAL. |
-| `scripts/test.sh --sim-demo` | **Guided host simulation walkthrough** — prints all 6 observable scenarios end-to-end. |
+| `scripts/test.sh --sim-demo` | **Guided host simulation walkthrough** — prints all 7 observable scenarios end-to-end. |
 | `scripts/test.sh --on-target` | Probes ST-Link via OpenOCD and flashes `target-debug` when a board is attached. |
 
 ---
@@ -132,4 +132,4 @@ Full step-by-step measurement table lives in `hardware/notes/bringup_sensing.md`
 
 ### P2-BENCH-2: Open-Thermocouple Fault Trip & SSR Hold-Off (`P2.S3.T2` & Gate-4 Row #1)
 - **How to break it:** While monitoring `scripts/monitor.sh` (with multimeter on `PI2` / `CN7.1`), disconnect one K-type lead from the MAX31855 screw terminal.
-- **What to expect:** Within 100 ms, `state=OPEN` and `faults=0x0002` (`SENSOR_OPEN`) appear on VCP, `ssr=OFF`, and `PI2` measures `0.0 V` (held OFF). Reconnecting the thermocouple restores `state=VALID` (fault remains latched until cleared).
+- **What to expect:** Internally `safety_monitor` trips and holds `PI2` LOW within 100 ms; within 1 s (1 Hz VCP cadence), `state=OPEN` and `faults=0x0002` (`SENSOR_OPEN`, or **`0x0022`** once open `>= 1 s` as F2 `SENSOR_STALE` `0x0020` also latches) appear on VCP, `ssr=OFF`, and `PI2` measures `0.0 V`. Reconnecting the thermocouple restores `state=VALID` while the fault bitmask remains latched until cleared/reset.

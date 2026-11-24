@@ -43,9 +43,9 @@ Press the black **RESET** button on the STM32F746G-DISCO. You should see:
 | **B1** | **Cold boot & SPI2 communication** | `state=VALID`, `faults=0x0000`, `ssr=OFF` within 1 s of reset; `PI2` voltage `< 0.1 V` | | [ ] |
 | **B2** | **Room-temperature plausibility** | `tc=` within ±3 °C of independent room thermometer; `cjc=` within ±3 °C of ambient | Ambient: `___ °C`, `tc=___ °C`, `cjc=___ °C` | [ ] |
 | **B3** | **Warm response & polarity check** | Pinch K-type bead with fingers for 10–15 s; `tc=` **rises** cleanly (if it drops, thermocouple `T+`/`T-` leads are reversed!) | Peak `tc=___ °C` (Δ = `___ °C`) | [ ] |
-| **B4** | **F1 Open-thermocouple trip (`P2.S3.T2` spot-check)** | Disconnect one thermocouple lead from terminal block → within 1 s console reports `state=OPEN`, `faults=0x0002`, `ssr=OFF`; `PI2` voltage remains `0.0 V` | Observed `state=___`, `faults=___`, `V(PI2)=___ V` | [ ] |
-| **B5** | **Reconnect stability** | Reconnect thermocouple lead → `state=VALID` returns cleanly (`faults=0x0002` stays latched until cleared/reset — safety invariant!) | Observed `state=___`, `faults=___` | [ ] |
-| **B6** | **F1 Short-to-GND spot-check (optional)** | Briefly touch `T-` to `GND` (3.3 V logic GND only) → `state=SHORT`, `faults=0x0004`, `ssr=OFF` | Observed `state=___`, `faults=___` | [ ] |
+| **B4** | **F1 Open-thermocouple trip (`P2.S3.T2` spot-check)** | Disconnect one thermocouple lead from terminal block → internal trip fires within 100 ms; within 1 s (1 Hz VCP cadence) console reports `state=OPEN`, `faults=0x0002` (or **`0x0022`** once disconnected `>= 1 s` as F2 `SENSOR_STALE` bit `0x0020` also latches), `ssr=OFF`; `PI2` voltage remains `0.0 V` | Observed `state=___`, `faults=___`, `V(PI2)=___ V` | [ ] |
+| **B5** | **Reconnect stability** | Reconnect thermocouple lead → `state=VALID` returns cleanly (`faults=` retains the latched bitmask — e.g. `0x0002` or `0x0022` — until cleared/reset, proving safety latch invariant!) | Observed `state=___`, `faults=___` | [ ] |
+| **B6** | **F1 Short-to-GND spot-check (optional)** | Press board **RESET** first (clears prior B4 latch), then briefly touch `T-` to `GND` (3.3 V logic GND only) → `state=SHORT`, `faults=0x0004` (or `0x0024` if held `>= 1 s`; without prior RESET, prior bits remain set e.g. `0x0026`), `ssr=OFF` | Observed `state=___`, `faults=___` | [ ] |
 
 ---
 

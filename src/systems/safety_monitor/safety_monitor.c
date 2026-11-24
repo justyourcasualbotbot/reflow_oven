@@ -7,6 +7,7 @@
  * DropOldest inbound queue, enforces F1-F5, and forces heater output OFF via
  * its injected actuator callback.
  */
+#include <limits.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -136,8 +137,10 @@ static bool s_can_clear_fault(const ws_safety_monitor_t *sys, ws_fault_code_t co
                ((uint32_t)(now_ms - sys->last_valid_sample_ms) < sys->cfg.sensor_stale_timeout_ms);
 
     case WS_FAULT_OVERTEMP:
-        /* F4: Clear only after measured temperature has cooled below max threshold. */
+        /* F4: Clear only after a FRESH valid sample confirms temp <= max threshold. */
         return sys->sensor_currently_valid && sys->has_valid_temp &&
+               ((uint32_t)(now_ms - sys->last_valid_sample_ms) <
+                sys->cfg.sensor_stale_timeout_ms) &&
                (sys->last_valid_temp_centi_c <= sys->cfg.max_temp_centi_c);
 
     case WS_FAULT_RUNAWAY_DETECTED:
@@ -222,19 +225,23 @@ static void s_handle_temp_sample(ws_safety_monitor_t *sys, const ws_temp_sample_
         return;
     }
 
-    /* Only mark sensor fresh if the sample's own timestamp is within the staleness window. */
+    /* Reject stale queued samples so they cannot mask staleness or overwrite cool/slope state. */
     const uint32_t sample_age_ms = (uint32_t)(now_ms - msg->sample_time_ms);
-    if (sample_age_ms < sys->cfg.sensor_stale_timeout_ms) {
-        sys->last_valid_sample_ms = msg->sample_time_ms;
-        sys->sensor_currently_valid = true;
+    if (sample_age_ms >= sys->cfg.sensor_stale_timeout_ms) {
+        /* Defensive fail-safe: even a delayed overtemp sample trips F4 immediately. */
+        if (msg->temp_centi_c > sys->cfg.max_temp_centi_c) {
+            s_raise_fault(sys, WS_FAULT_OVERTEMP, false, msg->temp_centi_c, now_ms);
+        }
+        return;
     }
+
+    sys->last_valid_sample_ms = msg->sample_time_ms;
+    sys->sensor_currently_valid = true;
     sys->has_valid_temp = true;
     sys->last_valid_temp_centi_c = msg->temp_centi_c;
 
     /* F4: Overtemp check. */
     if (msg->temp_centi_c > sys->cfg.max_temp_centi_c) {
-        sys->heater_commanded_on = false;
-        sys->slope_base_valid = false;
         s_raise_fault(sys, WS_FAULT_OVERTEMP, false, msg->temp_centi_c, now_ms);
         return;
     }
@@ -252,10 +259,9 @@ static void s_handle_temp_sample(ws_safety_monitor_t *sys, const ws_temp_sample_
                     (int64_t)msg->temp_centi_c - (int64_t)sys->slope_base_temp_centi_c;
                 const int64_t slope_per_min = (delta * INT64_C(60000)) / (int64_t)dt_ms;
                 if (slope_per_min > (int64_t)sys->cfg.max_runaway_slope_centi_c_per_min) {
-                    sys->heater_commanded_on = false;
-                    sys->slope_base_valid = false;
-                    s_raise_fault(sys, WS_FAULT_RUNAWAY_DETECTED, true, (int32_t)slope_per_min,
-                                  now_ms);
+                    const int32_t clamped =
+                        (slope_per_min > (int64_t)INT32_MAX) ? INT32_MAX : (int32_t)slope_per_min;
+                    s_raise_fault(sys, WS_FAULT_RUNAWAY_DETECTED, true, clamped, now_ms);
                     return;
                 }
                 sys->slope_base_temp_centi_c = msg->temp_centi_c;
@@ -276,11 +282,20 @@ static void s_handle_heater_window(ws_safety_monitor_t *sys, const ws_heater_win
             s_force_off(sys);
             return;
         }
+        const uint32_t update_age_ms = (uint32_t)(now_ms - msg->update_time_ms);
+        if (update_age_ms >= sys->cfg.output_timeout_ms) {
+            /* F5: A delayed HeaterWindowUpdated already past output_timeout_ms trips immediately.
+             */
+            const int32_t detail =
+                (update_age_ms > (uint32_t)INT32_MAX) ? INT32_MAX : (int32_t)update_age_ms;
+            s_raise_fault(sys, WS_FAULT_OUTPUT_TIMEOUT, false, detail, now_ms);
+            return;
+        }
         if (!sys->heater_commanded_on) {
             sys->heater_commanded_on = true;
             sys->slope_base_valid = false;
         }
-        sys->last_window_update_ms = now_ms;
+        sys->last_window_update_ms = msg->update_time_ms;
     } else {
         sys->heater_commanded_on = false;
         sys->slope_base_valid = false;

@@ -26,6 +26,7 @@ extern "C" {
 
 #define WS_TEMP_FILTER_MAX 8u
 #define WS_TEMP_CAL_LIMIT_CENTI_C 5000 /* +/- 50.00 C calibration offset bound */
+#define WS_TEMP_SPIKE_REBASE_COUNT 3u /* consecutive out-of-step readings re-anchor baseline */
 
 typedef ws_max31855_error_t (*ws_temp_reader_fn_t)(void *ctx, ws_max31855_reading_t *out);
 
@@ -72,7 +73,9 @@ typedef struct {
     /* Cadence & latest sample telemetry. */
     bool has_sampled;
     bool has_valid_sample;
+    uint8_t consecutive_spikes;
     ws_time_ms_t last_sample_ms;
+    ws_time_ms_t last_valid_sample_ms;
     ws_temp_centi_c_t last_valid_raw_centi_c;
     ws_temp_sample_msg_t last_sample;
     ws_health_status_t health;

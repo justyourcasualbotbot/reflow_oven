@@ -25,6 +25,7 @@ static void s_reset_filter(ws_temp_sampling_t *sys)
     sys->filter_head = 0u;
     sys->filter_count = 0u;
     sys->has_valid_sample = false;
+    sys->consecutive_spikes = 0u;
 }
 
 static ws_temp_centi_c_t s_filter_push(ws_temp_sampling_t *sys, ws_temp_centi_c_t sample)
@@ -279,10 +280,25 @@ ws_temp_sampling_error_t ws_temp_sampling_step(ws_temp_sampling_t *sys, bool *ou
         const ws_temp_centi_c_t calibrated = raw.thermocouple_centi_c + sys->cfg.cal_offset_centi_c;
         bool is_spike = false;
         if (sys->cfg.max_step_centi_c > 0 && sys->has_valid_sample) {
-            const int64_t diff = (int64_t)calibrated - (int64_t)sys->last_valid_raw_centi_c;
-            const int64_t abs_diff = (diff < 0) ? -diff : diff;
-            if (abs_diff > (int64_t)sys->cfg.max_step_centi_c) {
-                is_spike = true;
+            const uint32_t valid_gap_ms = (uint32_t)(now_ms - sys->last_valid_sample_ms);
+            /* Only apply single-step spike rejection on contiguous samples; long gaps re-anchor. */
+            if (valid_gap_ms <= (sys->cfg.sample_period_ms * 2u)) {
+                const int64_t diff = (int64_t)calibrated - (int64_t)sys->last_valid_raw_centi_c;
+                const int64_t abs_diff = (diff < 0) ? -diff : diff;
+                if (abs_diff > (int64_t)sys->cfg.max_step_centi_c) {
+                    is_spike = true;
+                }
+            } else {
+                s_reset_filter(sys);
+            }
+        }
+
+        if (is_spike) {
+            sys->consecutive_spikes += 1u;
+            if (sys->consecutive_spikes >= WS_TEMP_SPIKE_REBASE_COUNT) {
+                /* Sustained plateau shift rather than transient EMI: re-anchor cleanly. */
+                s_reset_filter(sys);
+                is_spike = false;
             }
         }
 
@@ -294,7 +310,9 @@ ws_temp_sampling_error_t ws_temp_sampling_step(ws_temp_sampling_t *sys, bool *ou
             msg.validity = (uint8_t)WS_TEMP_VALID;
             msg.temp_centi_c = s_filter_push(sys, calibrated);
             sys->last_valid_raw_centi_c = calibrated;
+            sys->last_valid_sample_ms = now_ms;
             sys->has_valid_sample = true;
+            sys->consecutive_spikes = 0u;
             s_update_health(sys, WS_HEALTH_HEALTHY, "sampling active", now_ms);
         }
     } else {
@@ -318,6 +336,7 @@ ws_temp_sampling_error_t ws_temp_sampling_step(ws_temp_sampling_t *sys, bool *ou
         case WS_MAX31855_BAD_CONFIG:
         default:
             msg.validity = (uint8_t)WS_TEMP_FAULT_NOISE;
+            s_reset_filter(sys);
             s_update_health(sys, WS_HEALTH_DEGRADED, "sensor frame noise", now_ms);
             break;
         }

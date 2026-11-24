@@ -241,6 +241,43 @@ static void test_fault_classification_and_spi_path(void)
     TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);
     TEST_ASSERT_EQUAL_INT32(3000, msg.temp_centi_c);
     TEST_ASSERT_EQUAL_INT(WS_HEALTH_HEALTHY, vt->health(&s_sys).state);
+
+    /* Hardware SENSOR_NOISE outage followed by +90 C shift resets baseline and recovers cleanly. */
+    s_sim_us += UINT64_C(100000);
+    s_reader.next_err = WS_MAX31855_SENSOR_NOISE;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_FAULT_NOISE, msg.validity);
+
+    s_sim_us += UINT64_C(100000);
+    s_reader.next_err = WS_MAX31855_OK;
+    s_reader.tc_centi_c = 12000;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);
+    TEST_ASSERT_EQUAL_INT32(12000, msg.temp_centi_c);
+
+    /* Sustained +80 C plateau shift across WS_TEMP_SPIKE_REBASE_COUNT re-anchors cleanly. */
+    s_reader.tc_centi_c = 20000;
+    for (uint8_t i = 0u; i < (WS_TEMP_SPIKE_REBASE_COUNT - 1u); ++i) {
+        s_sim_us += UINT64_C(100000);
+        TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+        TEST_ASSERT_TRUE(s_pop_sample(&msg));
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_FAULT_NOISE, msg.validity);
+    }
+    s_sim_us += UINT64_C(100000);
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);
+    TEST_ASSERT_EQUAL_INT32(20000, msg.temp_centi_c);
+
+    /* Sampling gap > 2*sample_period_ms followed by +80 C shift re-anchors without wedging. */
+    s_sim_us += UINT64_C(500000);
+    s_reader.tc_centi_c = 28000;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);
+    TEST_ASSERT_EQUAL_INT32(28000, msg.temp_centi_c);
 }
 
 static void test_inbound_queue_8x16_drop_oldest(void)
