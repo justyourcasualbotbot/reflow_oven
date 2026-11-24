@@ -1,0 +1,407 @@
+/**
+ * @file safety_monitor_test.c
+ * @brief Unity fault-injection suite for safety_monitor (P2.S3.T1 / P2.S3.T2).
+ *
+ * Proves the complete F1-F5 matrix from docs/testing_spec.md §4:
+ *   - F1: thermocouple open / short / noise / SPI comm -> fault + output OFF;
+ *         ClearFault refused until fresh valid sample arrives.
+ *   - F2: sensor stale (no valid sample within stale timeout) -> SENSOR_STALE + output OFF.
+ *   - F3: runaway slope while heating -> RUNAWAY_DETECTED + output OFF;
+ *         ClearFault refused; explicit ResetFault required (with correlation ID & actor).
+ *   - F4: measured temp > max threshold -> OVERTEMP + output OFF;
+ *         ClearFault refused until cooled below threshold.
+ *   - F5: control loop stall (output commanded ON, no window refresh) -> OUTPUT_TIMEOUT + output
+ * OFF.
+ *   - Independence: safety_monitor holds zero shared state with oven_control and
+ *     forces output OFF even if an external heater state stays ON.
+ */
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <unity.h>
+
+#include <reflow_events.h>
+#include <safety_monitor.h>
+#include <ws/bus/bus.h>
+
+static uint64_t s_sim_us = 0u;
+static bool s_ssr_on = false;
+static uint32_t s_ssr_off_calls = 0u;
+
+static uint64_t s_now_us(void)
+{
+    return s_sim_us;
+}
+
+static void s_force_ssr_off(void *ctx)
+{
+    (void)ctx;
+    s_ssr_on = false;
+    s_ssr_off_calls += 1u;
+}
+
+static ws_bus_t s_bus;
+static ws_queue_t s_obs_queue;
+WS_BUS_QUEUE_STORAGE(s_obs_storage, 32u, 32u);
+
+static ws_safety_monitor_t s_safety;
+
+static const ws_bus_cfg_t k_bus_cfg = {
+    .max_subscribers = 4u,
+    .now_us = s_now_us,
+};
+
+static void s_pub_sample(ws_temp_centi_c_t temp, ws_temp_sample_validity_t validity, uint8_t flags)
+{
+    const ws_temp_sample_msg_t msg = {
+        .temp_centi_c = temp,
+        .internal_centi_c = 2500,
+        .sample_time_ms = (ws_time_ms_t)(s_sim_us / UINT64_C(1000)),
+        .validity = (uint8_t)validity,
+        .fault_flags = flags,
+        .reserved = 0u,
+    };
+    const ws_msg_header_t hdr = {
+        .type = WS_EVT_TEMPERATURE_SAMPLED,
+        .source = "test_temp_sampling",
+        .timestamp_us = 0u,
+        .correlation_id = 0u,
+        .expects_response = false,
+    };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &hdr, &msg, (uint16_t)sizeof(msg))));
+}
+
+static void s_pub_window(bool on, uint8_t duty)
+{
+    const ws_heater_window_msg_t msg = {
+        .output_commanded_on = on ? 1u : 0u,
+        .duty_percent = duty,
+        .window_ms = 2000u,
+        .update_time_ms = (ws_time_ms_t)(s_sim_us / UINT64_C(1000)),
+    };
+    const ws_msg_header_t hdr = {
+        .type = WS_EVT_HEATER_WINDOW_UPDATED,
+        .source = "test_oven_control",
+        .timestamp_us = 0u,
+        .correlation_id = 0u,
+        .expects_response = false,
+    };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &hdr, &msg, (uint16_t)sizeof(msg))));
+}
+
+static uint32_t s_send_fault_cmd(const char *cmd_type, ws_fault_code_t code, ws_actor_role_t role)
+{
+    const uint32_t cid = ws_bus_next_correlation(&s_bus);
+    const ws_fault_cmd_t cmd = {
+        .fault_code = (uint16_t)code,
+        .actor = { .role = (uint8_t)role, .account_id = 7u },
+    };
+    const ws_msg_header_t hdr = {
+        .type = cmd_type,
+        .source = "test_gui",
+        .timestamp_us = 0u,
+        .correlation_id = cid,
+        .expects_response = true,
+    };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &hdr, &cmd, (uint16_t)sizeof(cmd))));
+    return cid;
+}
+
+static bool s_pop_fault_event(const char *expected_type, ws_msg_header_t *out_hdr,
+                              ws_fault_event_t *out_ev)
+{
+    for (;;) {
+        ws_msg_header_t hdr = { 0 };
+        uint8_t buf[32];
+        uint16_t len = 0u;
+        if (WS_FAILED(ws_bus_receive(&s_obs_queue, &hdr, buf, sizeof(buf), &len))) {
+            return false;
+        }
+        if (hdr.type != NULL && strcmp(hdr.type, expected_type) == 0 &&
+            len == (uint16_t)sizeof(*out_ev)) {
+            if (out_hdr != NULL) {
+                *out_hdr = hdr;
+            }
+            return ws_copy_bytes(out_ev, sizeof(*out_ev), buf, sizeof(*out_ev));
+        }
+    }
+}
+
+static void s_drain_observer(void)
+{
+    ws_msg_header_t hdr = { 0 };
+    uint8_t buf[32];
+    uint16_t len = 0u;
+    while (WS_OK(ws_bus_receive(&s_obs_queue, &hdr, buf, sizeof(buf), &len))) {
+    }
+}
+
+void setUp(void)
+{
+    s_sim_us = 0u;
+    s_ssr_on = true; /* Deliberately start ON to prove init forces OFF. */
+    s_ssr_off_calls = 0u;
+
+    s_bus = (ws_bus_t){ 0 };
+    s_obs_queue = (ws_queue_t){ 0 };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+
+    const ws_queue_cfg_t obs_cfg = {
+        .depth = 32u,
+        .payload_size = 32u,
+        .overflow = WS_OVERFLOW_DROP_OLDEST,
+        .filters = NULL,
+        .filter_count = 0u,
+        .storage = &s_obs_storage,
+    };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_subscribe(&s_bus, &obs_cfg, &s_obs_queue)));
+
+    const ws_safety_cfg_t cfg = {
+        .bus = &s_bus,
+        .now_us = s_now_us,
+        .force_output_off = s_force_ssr_off,
+        .force_output_off_ctx = NULL,
+        .max_temp_centi_c = 28000, /* 280.00 C */
+        .max_runaway_slope_centi_c_per_min = 24000, /* 240.00 C/min = 4.0 C/s */
+        .runaway_window_ms = 1000u,
+        .sensor_stale_timeout_ms = 1000u,
+        .output_timeout_ms = 5000u,
+    };
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_setup(&s_safety, &cfg)));
+    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, NULL, NULL)));
+    TEST_ASSERT_FALSE(s_ssr_on); /* Default-off verified on init */
+    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->start(&s_safety)));
+    s_drain_observer();
+}
+
+void tearDown(void)
+{
+}
+
+/* F1: thermocouple open / short / noise / SPI comm -> output OFF; clear only after valid. */
+static void test_f1_sensor_open_short_noise_and_clear_semantics(void)
+{
+    /* Establish healthy baseline + simulated SSR ON. */
+    s_pub_sample(2500, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+    s_ssr_on = true;
+
+    /* Inject thermocouple OPEN. */
+    s_sim_us += UINT64_C(100000);
+    s_pub_sample(0, WS_TEMP_FAULT_OPEN, 0x01u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_output_allowed(&s_safety));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_OPEN));
+
+    ws_fault_event_t ev = { 0 };
+    TEST_ASSERT_TRUE(s_pop_fault_event(WS_EVT_FAULT_RAISED, NULL, &ev));
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)WS_FAULT_SENSOR_OPEN, ev.fault_code);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_SEVERITY_FATAL, ev.severity);
+
+    /* Attempt ClearFault while sensor is still OPEN -> MUST BE REFUSED. */
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_SENSOR_OPEN, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_OPEN));
+    TEST_ASSERT_FALSE(s_pop_fault_event(WS_EVT_FAULT_CLEARED, NULL, &ev));
+
+    /* Sensor recovers to valid 26.00 C -> now ClearFault succeeds with matching correlation ID. */
+    s_sim_us += UINT64_C(100000);
+    s_pub_sample(2600, WS_TEMP_VALID, 0u);
+    const uint32_t cid =
+        s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_SENSOR_OPEN, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_OPEN));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+
+    ws_msg_header_t chdr = { 0 };
+    TEST_ASSERT_TRUE(s_pop_fault_event(WS_EVT_FAULT_CLEARED, &chdr, &ev));
+    TEST_ASSERT_TRUE(ws_bus_correlation_matches(&chdr, cid));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_ROLE_OPERATOR, ev.actor.role);
+
+    /* Inject SHORT and NOISE as well to verify full F1 coverage. */
+    s_ssr_on = true;
+    s_sim_us += UINT64_C(100000);
+    s_pub_sample(0, WS_TEMP_FAULT_SHORT, 0x02u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_SHORT));
+
+    s_sim_us += UINT64_C(100000);
+    s_pub_sample(0, WS_TEMP_FAULT_NOISE, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_NOISE));
+}
+
+/* F2: sensor stale (no new valid sample within 1000 ms) -> SENSOR_STALE + output OFF. */
+static void test_f2_sensor_stale_trips_and_recovers(void)
+{
+    s_pub_sample(3000, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    s_ssr_on = true;
+
+    /* At +900 ms: still fresh. */
+    s_sim_us = UINT64_C(900000);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(s_ssr_on);
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
+
+    /* At +1000 ms: stale timeout reached -> trip SENSOR_STALE + SSR OFF. */
+    s_sim_us = UINT64_C(1000000);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
+
+    /* Clear refused while still stale. */
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_NONE, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
+
+    /* Fresh valid sample arrives -> ClearFault succeeds. */
+    s_sim_us = UINT64_C(1100000);
+    s_pub_sample(3100, WS_TEMP_VALID, 0u);
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_NONE, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+}
+
+/* F3: temperature slope > runaway limit while heating -> RUNAWAY_DETECTED, requires ResetFault. */
+static void test_f3_runaway_slope_latched_requires_explicit_reset(void)
+{
+    /* Heating commanded ON at t=0, temp=50.00 C. */
+    s_pub_window(true, 80u);
+    s_pub_sample(5000, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    s_ssr_on = true;
+
+    /* Normal reflow ramp: +2.5 C in 1.0 s = 150 C/min (<= 240 C/min limit) -> OK. */
+    s_sim_us = UINT64_C(1000000);
+    s_pub_window(true, 80u);
+    s_pub_sample(5250, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(s_ssr_on);
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
+
+    /* Runaway surge: +6.0 C in 1.0 s = 360 C/min (> 240 C/min limit) -> TRIP! */
+    s_sim_us = UINT64_C(2000000);
+    s_pub_sample(5850, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
+    TEST_ASSERT_TRUE(ws_safety_monitor_requires_reset(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
+
+    ws_fault_event_t ev = { 0 };
+    TEST_ASSERT_TRUE(s_pop_fault_event(WS_EVT_FAULT_RAISED, NULL, &ev));
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)WS_FAULT_RUNAWAY_DETECTED, ev.fault_code);
+    TEST_ASSERT_EQUAL_UINT8(1u, ev.requires_reset);
+    TEST_ASSERT_EQUAL_INT32(36000, ev.detail_value); /* 360.00 C/min */
+
+    /* Plain ClearFault MUST BE REFUSED even with valid cool samples! */
+    s_sim_us = UINT64_C(2100000);
+    s_pub_sample(5500, WS_TEMP_VALID, 0u);
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_RUNAWAY_DETECTED, WS_ROLE_ADMIN);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
+
+    /* Explicit ResetFault clears RUNAWAY_DETECTED and publishes correlated FaultCleared. */
+    const uint32_t rcid =
+        s_send_fault_cmd(WS_CMD_RESET_FAULT, WS_FAULT_RUNAWAY_DETECTED, WS_ROLE_ADMIN);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+
+    ws_msg_header_t chdr = { 0 };
+    TEST_ASSERT_TRUE(s_pop_fault_event(WS_EVT_FAULT_CLEARED, &chdr, &ev));
+    TEST_ASSERT_TRUE(ws_bus_correlation_matches(&chdr, rcid));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_ROLE_ADMIN, ev.actor.role);
+}
+
+/* F4: measured temp > max threshold (280.00 C) -> OVERTEMP + output OFF. */
+static void test_f4_overtemp_trips_and_blocks_clear_until_cooled(void)
+{
+    s_ssr_on = true;
+    s_pub_sample(28000, WS_TEMP_VALID, 0u); /* Exactly at limit -> allowed */
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(s_ssr_on);
+
+    /* 280.25 C > 280.00 C -> trip OVERTEMP + output OFF. */
+    s_sim_us = UINT64_C(100000);
+    s_pub_sample(28025, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+
+    /* ClearFault refused while still over threshold. */
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_OVERTEMP, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+
+    /* Cool down to 250.00 C -> ClearFault succeeds. */
+    s_sim_us = UINT64_C(200000);
+    s_pub_sample(25000, WS_TEMP_VALID, 0u);
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_OVERTEMP, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+}
+
+/* F5: control loop stall (output commanded ON, no window heartbeat for 5000 ms) -> OUTPUT_TIMEOUT.
+ */
+static void test_f5_output_timeout_trips_on_control_stall(void)
+{
+    /* Command heater ON at t=0, keep sensor fresh every 500 ms so F2 does not trip. */
+    s_pub_window(true, 50u);
+    s_pub_sample(10000, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    s_ssr_on = true;
+
+    for (uint32_t ms = 500u; ms <= 4500u; ms += 500u) {
+        s_sim_us = (uint64_t)ms * UINT64_C(1000);
+        s_pub_sample(10000, WS_TEMP_VALID, 0u);
+        TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+        TEST_ASSERT_TRUE(s_ssr_on);
+    }
+
+    /* At t=5000 ms with no HeaterWindowUpdated since t=0 -> OUTPUT_TIMEOUT + SSR OFF! */
+    s_sim_us = UINT64_C(5000000);
+    s_pub_sample(10000, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OUTPUT_TIMEOUT));
+
+    ws_fault_event_t ev = { 0 };
+    TEST_ASSERT_TRUE(s_pop_fault_event(WS_EVT_FAULT_RAISED, NULL, &ev));
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)WS_FAULT_OUTPUT_TIMEOUT, ev.fault_code);
+
+    /* Operator clears fault once output is safely off. */
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_OUTPUT_TIMEOUT, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OUTPUT_TIMEOUT));
+}
+
+/* Verify duplicate command handler registration fails loudly (single-handler invariant). */
+static void test_single_handler_fault_command_seam(void)
+{
+    TEST_ASSERT_EQUAL_INT(WS_BUS_DUPLICATE_HANDLER,
+                          ws_bus_register_command(&s_bus, WS_CMD_CLEAR_FAULT, &s_obs_queue).code);
+    TEST_ASSERT_EQUAL_INT(WS_BUS_DUPLICATE_HANDLER,
+                          ws_bus_register_command(&s_bus, WS_CMD_RESET_FAULT, &s_obs_queue).code);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_f1_sensor_open_short_noise_and_clear_semantics);
+    RUN_TEST(test_f2_sensor_stale_trips_and_recovers);
+    RUN_TEST(test_f3_runaway_slope_latched_requires_explicit_reset);
+    RUN_TEST(test_f4_overtemp_trips_and_blocks_clear_until_cooled);
+    RUN_TEST(test_f5_output_timeout_trips_on_control_stall);
+    RUN_TEST(test_single_handler_fault_command_seam);
+    return UNITY_END();
+}

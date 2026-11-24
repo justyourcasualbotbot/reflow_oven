@@ -1,0 +1,562 @@
+/**
+ * @file safety_monitor.c
+ * @brief Independent safety watchdog system implementation (P2.S3.T1 / P2.S3.T2).
+ *
+ * Physically HAL-free. Subscribes to TemperatureSampled and HeaterWindowUpdated,
+ * registers single-handler ClearFault / ResetFault commands on its 8 x 32 B
+ * DropOldest inbound queue, enforces F1-F5, and forces heater output OFF via
+ * its injected actuator callback.
+ */
+#include <stddef.h>
+#include <string.h>
+
+#include <safety_monitor.h>
+
+static const char *const k_system_name = "safety_monitor";
+static const char *const k_system_version = "0.1.0";
+
+static const char *const k_subscribed_events[] = {
+    WS_EVT_TEMPERATURE_SAMPLED,
+    WS_EVT_HEATER_WINDOW_UPDATED,
+};
+
+static ws_time_ms_t s_now_ms(const ws_safety_monitor_t *sys)
+{
+    return (ws_time_ms_t)(sys->cfg.now_us() / UINT64_C(1000));
+}
+
+static uint16_t s_fault_bit(ws_fault_code_t code)
+{
+    if (code == WS_FAULT_NONE || (unsigned)code > (unsigned)WS_FAULT_OUTPUT_TIMEOUT) {
+        return 0u;
+    }
+    return (uint16_t)(1u << (unsigned)code);
+}
+
+static void s_force_off(ws_safety_monitor_t *sys)
+{
+    if (sys->cfg.force_output_off != NULL) {
+        sys->cfg.force_output_off(sys->cfg.force_output_off_ctx);
+        sys->force_off_count += 1u;
+    }
+}
+
+static void s_update_health(ws_safety_monitor_t *sys, ws_health_t state, const char *detail,
+                            ws_time_ms_t now_ms)
+{
+    const bool changed = (sys->health.state != state);
+    sys->health.state = state;
+    sys->health.detail = detail;
+    if (changed && sys->initialized && sys->cfg.bus != NULL) {
+        const ws_health_changed_msg_t payload = {
+            .system_name = k_system_name,
+            .state = (uint8_t)state,
+            .reserved = { 0u, 0u, 0u },
+            .event_time_ms = now_ms,
+        };
+        const ws_msg_header_t hdr = {
+            .type = WS_EVT_HEALTH_CHANGED,
+            .source = k_system_name,
+            .timestamp_us = 0u,
+            .correlation_id = 0u,
+            .expects_response = false,
+        };
+        (void)ws_bus_publish(sys->cfg.bus, &hdr, &payload, (uint16_t)sizeof(payload));
+    }
+}
+
+static void s_raise_fault(ws_safety_monitor_t *sys, ws_fault_code_t code, bool requires_reset,
+                          int32_t detail_value, ws_time_ms_t now_ms)
+{
+    const uint16_t bit = s_fault_bit(code);
+    if (bit == 0u) {
+        return;
+    }
+
+    /* Always enforce hardware-safe output OFF on every trip condition. */
+    s_force_off(sys);
+
+    if ((sys->active_fault_mask & bit) != 0u) {
+        return;
+    }
+
+    sys->active_fault_mask |= bit;
+    if (requires_reset) {
+        sys->reset_required_mask |= bit;
+    }
+    sys->trip_count += 1u;
+
+    const ws_fault_event_t ev = {
+        .fault_code = (uint16_t)code,
+        .severity = (uint8_t)WS_SEVERITY_FATAL,
+        .requires_reset = requires_reset ? 1u : 0u,
+        .actor = { .role = (uint8_t)WS_ROLE_SYSTEM, .account_id = 0u },
+        .reserved = 0u,
+        .detail_value = detail_value,
+        .event_time_ms = now_ms,
+    };
+    const ws_msg_header_t hdr = {
+        .type = WS_EVT_FAULT_RAISED,
+        .source = k_system_name,
+        .timestamp_us = 0u,
+        .correlation_id = 0u,
+        .expects_response = false,
+    };
+    (void)ws_bus_publish(sys->cfg.bus, &hdr, &ev, (uint16_t)sizeof(ev));
+    s_update_health(sys, WS_HEALTH_DEGRADED, ws_fault_code_str(code), now_ms);
+}
+
+static bool s_can_clear_fault(const ws_safety_monitor_t *sys, ws_fault_code_t code, bool is_reset,
+                              ws_time_ms_t now_ms)
+{
+    const uint16_t bit = s_fault_bit(code);
+    if (bit == 0u || (sys->active_fault_mask & bit) == 0u) {
+        return false;
+    }
+
+    /* F3: Latched faults require explicit ResetFault (ClearFault is refused). */
+    if (!is_reset && (sys->reset_required_mask & bit) != 0u) {
+        return false;
+    }
+
+    switch (code) {
+    case WS_FAULT_SENSOR_OPEN:
+    case WS_FAULT_SENSOR_SHORT:
+    case WS_FAULT_SENSOR_NOISE:
+    case WS_FAULT_SPI_COMM:
+        /* F1: Clear only after a fresh valid sample has arrived. */
+        return sys->sensor_currently_valid &&
+               ((uint32_t)(now_ms - sys->last_valid_sample_ms) < sys->cfg.sensor_stale_timeout_ms);
+
+    case WS_FAULT_SENSOR_STALE:
+        /* F2: Clear only after a fresh non-stale valid sample has arrived. */
+        return sys->sensor_currently_valid &&
+               ((uint32_t)(now_ms - sys->last_valid_sample_ms) < sys->cfg.sensor_stale_timeout_ms);
+
+    case WS_FAULT_OVERTEMP:
+        /* F4: Clear only after measured temperature has cooled below max threshold. */
+        return sys->sensor_currently_valid && sys->has_valid_temp &&
+               (sys->last_valid_temp_centi_c <= sys->cfg.max_temp_centi_c);
+
+    case WS_FAULT_RUNAWAY_DETECTED:
+        /* F3: Clearable only via ResetFault (checked above) once heater is OFF. */
+        return is_reset && !sys->heater_commanded_on;
+
+    case WS_FAULT_OUTPUT_TIMEOUT:
+        /* F5: Clearable once heater is no longer commanded ON. */
+        return !sys->heater_commanded_on;
+
+    case WS_FAULT_NONE:
+    default:
+        return false;
+    }
+}
+
+static void s_handle_clear_or_reset(ws_safety_monitor_t *sys, const ws_msg_header_t *cmd_hdr,
+                                    const ws_fault_cmd_t *cmd, bool is_reset, ws_time_ms_t now_ms)
+{
+    const ws_fault_code_t target = (ws_fault_code_t)cmd->fault_code;
+
+    for (unsigned code_u = (unsigned)WS_FAULT_SENSOR_OPEN;
+         code_u <= (unsigned)WS_FAULT_OUTPUT_TIMEOUT; ++code_u) {
+        const ws_fault_code_t code = (ws_fault_code_t)code_u;
+        if (target != WS_FAULT_NONE && target != code) {
+            continue;
+        }
+        if (!s_can_clear_fault(sys, code, is_reset, now_ms)) {
+            continue;
+        }
+
+        const uint16_t bit = s_fault_bit(code);
+        sys->active_fault_mask &= (uint16_t)(~bit);
+        sys->reset_required_mask &= (uint16_t)(~bit);
+        sys->clear_count += 1u;
+
+        const ws_fault_event_t ev = {
+            .fault_code = (uint16_t)code,
+            .severity = (uint8_t)WS_SEVERITY_RECOVERABLE,
+            .requires_reset = 0u,
+            .actor = cmd->actor,
+            .reserved = 0u,
+            .detail_value = 0,
+            .event_time_ms = now_ms,
+        };
+        const ws_msg_header_t hdr = {
+            .type = WS_EVT_FAULT_CLEARED,
+            .source = k_system_name,
+            .timestamp_us = 0u,
+            .correlation_id = cmd_hdr->correlation_id,
+            .expects_response = false,
+        };
+        (void)ws_bus_publish(sys->cfg.bus, &hdr, &ev, (uint16_t)sizeof(ev));
+    }
+
+    if (sys->active_fault_mask == 0u) {
+        s_update_health(sys, WS_HEALTH_HEALTHY, "all safety checks clear", now_ms);
+    }
+}
+
+static void s_handle_temp_sample(ws_safety_monitor_t *sys, const ws_temp_sample_msg_t *msg,
+                                 ws_time_ms_t now_ms)
+{
+    if (msg->validity != (uint8_t)WS_TEMP_VALID) {
+        sys->sensor_currently_valid = false;
+        sys->slope_base_valid = false;
+        switch ((ws_temp_sample_validity_t)msg->validity) {
+        case WS_TEMP_FAULT_OPEN:
+            s_raise_fault(sys, WS_FAULT_SENSOR_OPEN, false, (int32_t)msg->fault_flags, now_ms);
+            break;
+        case WS_TEMP_FAULT_SHORT:
+            s_raise_fault(sys, WS_FAULT_SENSOR_SHORT, false, (int32_t)msg->fault_flags, now_ms);
+            break;
+        case WS_TEMP_FAULT_SPI_COMM:
+            s_raise_fault(sys, WS_FAULT_SPI_COMM, false, 0, now_ms);
+            break;
+        case WS_TEMP_FAULT_NOISE:
+        default:
+            s_raise_fault(sys, WS_FAULT_SENSOR_NOISE, false, msg->temp_centi_c, now_ms);
+            break;
+        }
+        return;
+    }
+
+    /* Only mark sensor fresh if the sample's own timestamp is within the staleness window. */
+    const uint32_t sample_age_ms = (uint32_t)(now_ms - msg->sample_time_ms);
+    if (sample_age_ms < sys->cfg.sensor_stale_timeout_ms) {
+        sys->last_valid_sample_ms = msg->sample_time_ms;
+        sys->sensor_currently_valid = true;
+    }
+    sys->has_valid_temp = true;
+    sys->last_valid_temp_centi_c = msg->temp_centi_c;
+
+    /* F4: Overtemp check. */
+    if (msg->temp_centi_c > sys->cfg.max_temp_centi_c) {
+        sys->heater_commanded_on = false;
+        sys->slope_base_valid = false;
+        s_raise_fault(sys, WS_FAULT_OVERTEMP, false, msg->temp_centi_c, now_ms);
+        return;
+    }
+
+    /* F3: Runaway slope check while heater is commanded ON. */
+    if (sys->heater_commanded_on) {
+        if (!sys->slope_base_valid) {
+            sys->slope_base_temp_centi_c = msg->temp_centi_c;
+            sys->slope_base_ms = msg->sample_time_ms;
+            sys->slope_base_valid = true;
+        } else {
+            const uint32_t dt_ms = (uint32_t)(msg->sample_time_ms - sys->slope_base_ms);
+            if (dt_ms >= sys->cfg.runaway_window_ms) {
+                const int64_t delta =
+                    (int64_t)msg->temp_centi_c - (int64_t)sys->slope_base_temp_centi_c;
+                const int64_t slope_per_min = (delta * INT64_C(60000)) / (int64_t)dt_ms;
+                if (slope_per_min > (int64_t)sys->cfg.max_runaway_slope_centi_c_per_min) {
+                    sys->heater_commanded_on = false;
+                    sys->slope_base_valid = false;
+                    s_raise_fault(sys, WS_FAULT_RUNAWAY_DETECTED, true, (int32_t)slope_per_min,
+                                  now_ms);
+                    return;
+                }
+                sys->slope_base_temp_centi_c = msg->temp_centi_c;
+                sys->slope_base_ms = msg->sample_time_ms;
+            }
+        }
+    }
+}
+
+static void s_handle_heater_window(ws_safety_monitor_t *sys, const ws_heater_window_msg_t *msg,
+                                   ws_time_ms_t now_ms)
+{
+    if (msg->output_commanded_on != 0u) {
+        if (sys->active_fault_mask != 0u) {
+            /* Never allow heating while any safety fault is active. */
+            sys->heater_commanded_on = false;
+            sys->slope_base_valid = false;
+            s_force_off(sys);
+            return;
+        }
+        if (!sys->heater_commanded_on) {
+            sys->heater_commanded_on = true;
+            sys->slope_base_valid = false;
+        }
+        sys->last_window_update_ms = now_ms;
+    } else {
+        sys->heater_commanded_on = false;
+        sys->slope_base_valid = false;
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * ws_isystem_t vtable implementation.
+ * --------------------------------------------------------------------------- */
+
+static ws_system_error_t s_sys_initialize(void *self, const char *config_path,
+                                          const char *user_overrides)
+{
+    (void)config_path;
+    (void)user_overrides;
+    ws_safety_monitor_t *sys = (ws_safety_monitor_t *)self;
+    if (sys == NULL || sys->cfg.bus == NULL || sys->cfg.now_us == NULL ||
+        sys->cfg.force_output_off == NULL || sys->cfg.max_temp_centi_c <= 0 ||
+        sys->cfg.max_runaway_slope_centi_c_per_min <= 0 || sys->cfg.runaway_window_ms == 0u ||
+        sys->cfg.sensor_stale_timeout_ms == 0u || sys->cfg.output_timeout_ms == 0u) {
+        return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
+                      "safety_monitor config invalid", "safety_monitor.initialize");
+    }
+
+    if (!sys->queue_subscribed) {
+        sys->q_storage = (ws_queue_storage_t){
+            .headers = sys->q_headers,
+            .payload_lens = sys->q_lens,
+            .dispatched = sys->q_dispatched,
+            .payload_bytes = sys->q_payloads,
+        };
+        sys->inbound_queue = (ws_queue_t){ 0 };
+
+        const ws_queue_cfg_t qcfg = {
+            .depth = WS_SAFETY_MONITOR_QUEUE_DEPTH,
+            .payload_size = WS_SAFETY_MONITOR_QUEUE_PAYLOAD,
+            .overflow = WS_OVERFLOW_DROP_OLDEST,
+            .filters = k_subscribed_events,
+            .filter_count =
+                (uint16_t)(sizeof(k_subscribed_events) / sizeof(k_subscribed_events[0])),
+            .storage = &sys->q_storage,
+        };
+        if (WS_FAILED(ws_bus_subscribe(sys->cfg.bus, &qcfg, &sys->inbound_queue))) {
+            return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
+                          "safety_monitor bus subscribe failed", "safety_monitor.initialize");
+        }
+        if (WS_FAILED(
+                ws_bus_register_command(sys->cfg.bus, WS_CMD_CLEAR_FAULT, &sys->inbound_queue)) ||
+            WS_FAILED(
+                ws_bus_register_command(sys->cfg.bus, WS_CMD_RESET_FAULT, &sys->inbound_queue))) {
+            return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
+                          "safety_monitor command registration failed",
+                          "safety_monitor.initialize");
+        }
+        sys->queue_subscribed = true;
+    }
+
+    sys->active_fault_mask = 0u;
+    sys->reset_required_mask = 0u;
+    sys->trip_count = 0u;
+    sys->clear_count = 0u;
+    sys->force_off_count = 0u;
+    sys->sensor_currently_valid = false;
+    sys->has_valid_temp = false;
+    sys->last_valid_temp_centi_c = 0;
+    sys->last_valid_sample_ms = 0u;
+    sys->heater_commanded_on = false;
+    sys->last_window_update_ms = 0u;
+    sys->slope_base_valid = false;
+    sys->initialized = true;
+    sys->running = false;
+    sys->health = (ws_health_status_t){
+        .state = WS_HEALTH_STOPPED,
+        .detail = "initialized",
+    };
+
+    /* Default-off invariant: ensure SSR output is OFF on init. */
+    s_force_off(sys);
+    return WS_ERR_OK(ws_system_error_t);
+}
+
+static ws_system_error_t s_sys_start(void *self)
+{
+    ws_safety_monitor_t *sys = (ws_safety_monitor_t *)self;
+    if (sys == NULL || !sys->initialized) {
+        return WS_ERR(ws_system_error_t, WS_SYSTEM_INVALID_STATE, WS_SEVERITY_RECOVERABLE,
+                      "safety_monitor not initialized", "safety_monitor.start");
+    }
+    if (sys->running) {
+        return WS_ERR(ws_system_error_t, WS_SYSTEM_INVALID_STATE, WS_SEVERITY_RECOVERABLE,
+                      "safety_monitor already running", "safety_monitor.start");
+    }
+
+    const ws_time_ms_t now_ms = s_now_ms(sys);
+    sys->last_valid_sample_ms = now_ms;
+    sys->last_window_update_ms = now_ms;
+    sys->heater_commanded_on = false;
+    sys->slope_base_valid = false;
+    sys->running = true;
+    s_update_health(sys, (sys->active_fault_mask == 0u) ? WS_HEALTH_HEALTHY : WS_HEALTH_DEGRADED,
+                    (sys->active_fault_mask == 0u) ? "all safety checks clear" : "fault active",
+                    now_ms);
+    return WS_ERR_OK(ws_system_error_t);
+}
+
+static ws_system_error_t s_sys_stop(void *self)
+{
+    ws_safety_monitor_t *sys = (ws_safety_monitor_t *)self;
+    if (sys == NULL || !sys->running) {
+        return WS_ERR(ws_system_error_t, WS_SYSTEM_INVALID_STATE, WS_SEVERITY_RECOVERABLE,
+                      "safety_monitor not running", "safety_monitor.stop");
+    }
+    sys->running = false;
+    sys->heater_commanded_on = false;
+    sys->slope_base_valid = false;
+    s_force_off(sys);
+    s_update_health(sys, WS_HEALTH_STOPPED, "stopped", s_now_ms(sys));
+    return WS_ERR_OK(ws_system_error_t);
+}
+
+static const char *s_sys_name(const void *self)
+{
+    (void)self;
+    return k_system_name;
+}
+
+static const char *s_sys_version(const void *self)
+{
+    (void)self;
+    return k_system_version;
+}
+
+static ws_health_status_t s_sys_health(const void *self)
+{
+    const ws_safety_monitor_t *sys = (const ws_safety_monitor_t *)self;
+    if (sys == NULL) {
+        const ws_health_status_t failed = { .state = WS_HEALTH_FAILED, .detail = "NULL handle" };
+        return failed;
+    }
+    return sys->health;
+}
+
+static const ws_isystem_t k_vtable = {
+    .initialize = s_sys_initialize,
+    .start = s_sys_start,
+    .stop = s_sys_stop,
+    .name = s_sys_name,
+    .version = s_sys_version,
+    .health = s_sys_health,
+};
+
+/* ---------------------------------------------------------------------------
+ * Public API.
+ * --------------------------------------------------------------------------- */
+
+const ws_isystem_t *ws_safety_monitor_vtable(void)
+{
+    return &k_vtable;
+}
+
+ws_safety_error_t ws_safety_monitor_setup(ws_safety_monitor_t *sys, const ws_safety_cfg_t *cfg)
+{
+    if (sys == NULL || cfg == NULL || cfg->bus == NULL || cfg->now_us == NULL ||
+        cfg->force_output_off == NULL || cfg->max_temp_centi_c <= 0 ||
+        cfg->max_runaway_slope_centi_c_per_min <= 0 || cfg->runaway_window_ms == 0u ||
+        cfg->sensor_stale_timeout_ms == 0u || cfg->output_timeout_ms == 0u) {
+        return WS_ERR(ws_safety_error_t, WS_SAFETY_BAD_CONFIG, WS_SEVERITY_RECOVERABLE,
+                      "invalid safety_monitor setup config", "safety_monitor.setup");
+    }
+
+    *sys = (ws_safety_monitor_t){
+        .vtable = &k_vtable,
+        .cfg = *cfg,
+        .health = { .state = WS_HEALTH_STOPPED, .detail = "uninitialized" },
+    };
+    return WS_ERR_OK(ws_safety_error_t);
+}
+
+ws_safety_error_t ws_safety_monitor_step(ws_safety_monitor_t *sys)
+{
+    if (sys == NULL || !sys->initialized || !sys->running) {
+        return WS_ERR(ws_safety_error_t, WS_SAFETY_NOT_RUNNING, WS_SEVERITY_RECOVERABLE,
+                      "safety_monitor not running", "safety_monitor.step");
+    }
+
+    const ws_time_ms_t now_ms = s_now_ms(sys);
+
+    /* Drain all inbound events & commands (8 x 32 B DropOldest queue). */
+    for (;;) {
+        ws_msg_header_t hdr = { 0 };
+        uint8_t buf[WS_SAFETY_MONITOR_QUEUE_PAYLOAD];
+        uint16_t len = 0u;
+        const ws_bus_error_t err =
+            ws_bus_receive(&sys->inbound_queue, &hdr, buf, WS_SAFETY_MONITOR_QUEUE_PAYLOAD, &len);
+        if (WS_FAILED(err)) {
+            break;
+        }
+        if (hdr.type == NULL) {
+            continue;
+        }
+
+        if (strcmp(hdr.type, WS_EVT_TEMPERATURE_SAMPLED) == 0 &&
+            len == (uint16_t)sizeof(ws_temp_sample_msg_t)) {
+            ws_temp_sample_msg_t msg = { 0 };
+            if (ws_copy_bytes(&msg, sizeof(msg), buf, sizeof(msg))) {
+                s_handle_temp_sample(sys, &msg, now_ms);
+            }
+        } else if (strcmp(hdr.type, WS_EVT_HEATER_WINDOW_UPDATED) == 0 &&
+                   len == (uint16_t)sizeof(ws_heater_window_msg_t)) {
+            ws_heater_window_msg_t msg = { 0 };
+            if (ws_copy_bytes(&msg, sizeof(msg), buf, sizeof(msg))) {
+                s_handle_heater_window(sys, &msg, now_ms);
+            }
+        } else if (strcmp(hdr.type, WS_CMD_CLEAR_FAULT) == 0 &&
+                   len == (uint16_t)sizeof(ws_fault_cmd_t)) {
+            ws_fault_cmd_t cmd = { 0 };
+            if (ws_copy_bytes(&cmd, sizeof(cmd), buf, sizeof(cmd))) {
+                s_handle_clear_or_reset(sys, &hdr, &cmd, false, now_ms);
+            }
+        } else if (strcmp(hdr.type, WS_CMD_RESET_FAULT) == 0 &&
+                   len == (uint16_t)sizeof(ws_fault_cmd_t)) {
+            ws_fault_cmd_t cmd = { 0 };
+            if (ws_copy_bytes(&cmd, sizeof(cmd), buf, sizeof(cmd))) {
+                s_handle_clear_or_reset(sys, &hdr, &cmd, true, now_ms);
+            }
+        }
+    }
+
+    /* F2: Sensor staleness watchdog. */
+    const uint32_t stale_elapsed = (uint32_t)(now_ms - sys->last_valid_sample_ms);
+    if (stale_elapsed >= sys->cfg.sensor_stale_timeout_ms) {
+        sys->sensor_currently_valid = false;
+        sys->slope_base_valid = false;
+        s_raise_fault(sys, WS_FAULT_SENSOR_STALE, false, (int32_t)stale_elapsed, now_ms);
+    }
+
+    /* F5: Control-loop output timeout watchdog. */
+    if (sys->heater_commanded_on) {
+        const uint32_t out_elapsed = (uint32_t)(now_ms - sys->last_window_update_ms);
+        if (out_elapsed >= sys->cfg.output_timeout_ms) {
+            sys->heater_commanded_on = false;
+            sys->slope_base_valid = false;
+            s_raise_fault(sys, WS_FAULT_OUTPUT_TIMEOUT, false, (int32_t)out_elapsed, now_ms);
+        }
+    }
+
+    /* Defense-in-depth: continuously enforce output OFF while any fault is active. */
+    if (sys->active_fault_mask != 0u) {
+        s_force_off(sys);
+    }
+
+    return WS_ERR_OK(ws_safety_error_t);
+}
+
+bool ws_safety_monitor_is_output_allowed(const ws_safety_monitor_t *sys)
+{
+    return (sys != NULL) && sys->initialized && sys->running && (sys->active_fault_mask == 0u);
+}
+
+bool ws_safety_monitor_is_fault_active(const ws_safety_monitor_t *sys, ws_fault_code_t code)
+{
+    if (sys == NULL) {
+        return false;
+    }
+    const uint16_t bit = s_fault_bit(code);
+    return (bit != 0u) && ((sys->active_fault_mask & bit) != 0u);
+}
+
+uint16_t ws_safety_monitor_active_mask(const ws_safety_monitor_t *sys)
+{
+    return (sys != NULL) ? sys->active_fault_mask : 0u;
+}
+
+bool ws_safety_monitor_requires_reset(const ws_safety_monitor_t *sys, ws_fault_code_t code)
+{
+    if (sys == NULL) {
+        return false;
+    }
+    const uint16_t bit = s_fault_bit(code);
+    return (bit != 0u) && ((sys->reset_required_mask & bit) != 0u);
+}
