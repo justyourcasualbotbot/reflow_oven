@@ -113,3 +113,19 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: hardware/wiring/breadboard_wiring.md
 - commit: main
 - notes: SAFETY FIX — rejected draft PB4 (NJTRST has internal pull-up ON at reset per RM0385 §7.4.4); promoted PI2 (Arduino D8, CN7.1, Hi-Z at reset) + R2=10k pull-down for fail-safe default-OFF SSR drive.
+
+## P1.S2.T1 — breadboard assembly + staged energising
+- date: 2026-11-25
+- outcome: escalated (bench hardware assembly & measurements require lead — agents never fabricate measurements)
+- tests: bench verification checklist prepared (hardware/safety/verification_record_power.md, 12 unpowered + 10 staged-power + 6 fail-safe checks)
+- handoff: hardware/safety/verification_record_power.md
+- commit: main
+- notes: awaits lead desk-review sign-off (hazard_analysis.md §5) and breadboard assembly/measurements per hardware/wiring/breadboard_wiring.md.
+
+## P1.S2.T2 — oven modification + H3 sign-off
+- date: 2026-11-25
+- outcome: escalated (H3 mains wiring, heat-gun cut-out proof, and written H3 sign-off require lead — agents never sign H3 records)
+- tests: H3 oven wiring guide (hardware/wiring/oven_wiring.md, incl. D2410PG & PMT torque/spacing specs) and formal H3 sign-off record (hardware/safety/signoff_h3.md) prepared
+- handoff: hardware/safety/signoff_h3.md
+- commit: main
+- notes: depends on P1.S2.T1 sign-off and receipt of to-procure parts (F1 ceramic fuse + IP2X holder, K1 250-300C thermal cut-out in docs/procurement.md). Phase 1 closes on tag phase-1 after lead signs all three safety records.
