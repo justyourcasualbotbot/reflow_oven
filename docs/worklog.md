@@ -177,3 +177,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: hardware/notes/bringup_sensing.md
 - commit: main
 - notes: awaits P1.S2.T1 breadboard completion; Phase 2 closes on tag phase-2 once lead completes and signs hardware/notes/bringup_sensing.md.
+
+## P1.S1.T2 (desk-review sign-off) — Project Lead approves schematics & hazard analysis for S1.2 breadboard
+- date: 2026-11-25
+- outcome: done-with-notes (desk review approved; P1.S2.T1 breadboard verification & P1.S2.T2 H3 oven sign-off remain pending)
+- tests: lead reviewed power_chain.kicad_sch, control_side.kicad_sch, and hardware/safety/hazard_analysis.md
+- handoff: hardware/safety/hazard_analysis.md
+- commit: main
+- notes: recorded lead desk-review sign-off in hazard_analysis.md §5; breadboard (verification_record_power.md) and H3 oven (signoff_h3.md) remain unsigned while lead assembles breadboard and finalizes F1/K1 part selection (flagged RS 222-8247 opens at 220C — too low for SAC305 245C peak).

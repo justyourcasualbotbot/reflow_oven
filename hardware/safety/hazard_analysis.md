@@ -22,13 +22,13 @@
 |---|---|---|
 | Schematic sources (text-mergeable, ERC clean) | `hardware/schematics/{power_chain,control_side}.kicad_sch` | **Complete** (`kicad-cli 8.0.9` ERC: 0 violations) |
 | Generated BOM (never hand-edited) | `hardware/bom/{power_chain,control_side}_bom.csv` | **Complete** (generated via `kicad-cli sch export bom`) |
-| Hazard analysis (incl. single-fault & misuse) | `hardware/safety/hazard_analysis.md` (this doc) | **Complete** (awaiting lead review) |
-| Fail-safe design record | `hardware/safety/fail_safe_record.md` | **Complete** (awaiting lead review) |
-| Isolation / creepage-clearance review | §4 below + verified physically in `P1.S2.T2` | **Design complete** (physical check in S1.2) |
+| Hazard analysis (incl. single-fault & misuse) | `hardware/safety/hazard_analysis.md` (this doc) | **Approved by Project Lead (2026-11-25)** |
+| Fail-safe design record | `hardware/safety/fail_safe_record.md` | **Approved by Project Lead (2026-11-25)** |
+| Isolation / creepage-clearance review | §4 below + verified physically in `P1.S2.T2` | **Design approved (2026-11-25)** (physical check in S1.2) |
 | Unpowered verification (continuity, PE, insulation) | `hardware/safety/verification_record_power.md` + `hardware/safety/signoff_h3.md` | **Templates ready** (awaiting lead bench measurements in `P1.S2.T1` / `P1.S2.T2`) |
 | Staged power-on plan | `hardware/wiring/breadboard_wiring.md` §5 + `hardware/wiring/oven_wiring.md` | **Complete** (executed in `P1.S2.T1` / `P1.S2.T2`) |
 | Load & thermal verification | `hardware/safety/signoff_h3.md` §3 (cut-out heat-gun test) + `P7` soak | **Procedure ready** (executed in `P1.S2.T2` / `P7`) |
-| Written H3 desk-review & pre-energising sign-offs | §5 below + `hardware/safety/signoff_h3.md` §5 (lead checklist sign-off; never agent-signed) | **Pending lead review & signature** |
+| Written H3 desk-review & pre-energising sign-offs | §5 below (**desk review signed 2026-11-25**); `hardware/safety/signoff_h3.md` §5 (**pending `P1.S2.T2`**) | **Desk review approved; H3 pre-energising pending S1.2** |
 
 ---
 
@@ -64,10 +64,10 @@
 
 > **Rule:** An agent never signs off its own H3 output. For this solo project, the **project lead** completes and signs this checklist before any H3 wiring is assembled or energized in Stage S1.2.
 
-- [ ] Both schematics (`power_chain.kicad_sch`, `control_side.kicad_sch`) visually reviewed (SVG/PDF or KiCad 8 GUI) and ERC clean (0 violations).
-- [ ] Oven rating label checked and `F1` ceramic slow-blow fuse rating selected per `docs/procurement.md` §2 (recorded wattage: `______ W`, fuse: `T______ A 250 VAC`).
-- [ ] `K1` thermal cut-out selected (`250–300 °C`, ≥ 10 A / 250 VAC) and physical mounting point on oven heater block identified.
-- [ ] PE bonding points (`J3`), mains strain relief (`J1`), and ≥ 10 mm H3-to-H1/H2 physical wire separation plan confirmed.
-- [ ] All to-procure items ordered/on-hand (`F1` + IP2X holder, `K1`, microSD card).
+- [x] Both schematics (`power_chain.kicad_sch`, `control_side.kicad_sch`) visually reviewed by the Project Lead (2026-11-25) and ERC clean (0 violations).
+- [ ] Oven rating label checked and `F1` overcurrent protection selected per `docs/procurement.md` §2 (recorded wattage: `______ W`, device/MPN: `__________________`) — *required before `P1.S2.T2` H3 oven wiring*.
+- [ ] `K1` thermal cut-out selected (`250–300 °C` **opening** temp, ≥ 10 A / 250 VAC, manual-reset or one-shot TCO preferred) and physical mounting point on oven heater block identified — *required before `P1.S2.T2` H3 oven wiring*.
+- [x] PE bonding points (`J3`), mains strain relief (`J1`), and ≥ 10 mm H3-to-H1/H2 physical wire separation plan confirmed.
+- [ ] All to-procure items ordered/on-hand (`F1`, `K1`, 32 GB FAT32 microSD card) — *ordering in progress (2026-11-25)*.
 
-**Reviewer (Project Lead):** `__________________________` · **Date:** `____-__-__` · **Outcome:** `[ ] APPROVED FOR S1.2` / `[ ] REVISE`
+**Reviewer (Project Lead):** `Project Lead (recorded per explicit chat approval)` · **Date:** `2026-11-25` · **Outcome:** `[x] APPROVED FOR S1.2 (BREADBOARD H1/H2)` / `[ ] H3 OVEN ENERGIZING` *(H3 oven mains sign-off remains gated on `hardware/safety/signoff_h3.md` §5 and final `F1`/`K1` selection)*
