@@ -14,7 +14,7 @@ One boundary sentence closes the set: **the software specs govern the code; this
 
 ## 0. Document Map — How This Doc Joins the Set
 
-This spec joins doc 1 at the architecture layer as a **hardware companion**: language-unbound, sitting on `base_tech_spec.md` alone, and selected whenever the project contains custom hardware. It does not replace or require any software tech spec; a project selects its software specs and this one independently.
+This spec joins doc 1 at the **architecture layer (hardware)**: language-unbound, sitting directly on `base_tech_spec.md` alone, and selected whenever the project contains custom hardware. It is **not** a companion of any software architecture spec — it neither replaces nor requires one; a project selects its software specs and this one independently.
 
 | # | Document | Scope | Created |
 |---|---|---|---|
@@ -33,7 +33,7 @@ This spec joins doc 1 at the architecture layer as a **hardware companion**: lan
 - **Verify before energy.** Each stage is verified before the next stage of energy is applied. First power is always current-limited and observed.
 - **Class escalates, never waives.** The hazard class sets a floor on artifacts and review. Projects may add rigor; they may not subtract it.
 
-> **Good:** a mains-switched output driven low-side by a transistor, with a fuse sized to the load, isolation reviewed at the schematic stage, and the hazard analysis noting "SSR short-circuit fault → heater stuck on → thermal cut-out required" with the cut-out named as a physical component.
+> **Good:** a mains-switched output driven through an isolated switching element, with a fuse sized to the load, isolation reviewed at the schematic stage, and the hazard analysis noting "switching element short-circuit fault → heater stuck on → thermal cut-out required" with the cut-out named as a physical component.
 > **Bad:** the same output with a note saying "firmware turns it off if temperature is high" as the only mitigation.
 
 ## 2. The Hazard-Class Model
@@ -58,11 +58,11 @@ Every functional block of custom hardware receives the highest class of energy i
 | Unpowered verification (continuity, insulation) | — | ○ | ✓ |
 | Staged power-on plan | ○ | ✓ | ✓ |
 | Load & thermal verification | — | ○ | ✓ |
-| Qualified review sign-off before energising | self | project lead | qualified reviewer, written sign-off |
+| Qualified review sign-off before energising | self | project lead | qualified reviewer, written sign-off (solo project: project lead signing a completed written H3 checklist; never an agent signing its own output) |
 
 The class of a block is a **design-time declaration**, recorded with the schematic. A block whose class is disputed takes the higher class.
 
-> **Good:** "Power chain block: primary side H3 (mains input); secondary rails H1 after isolation; SSR output block H3." — three blocks, three classes, each analyzed.
+> **Good:** "Power chain block: primary side H3 (mains input); secondary rails H1 after isolation; mains switching output block H3." — three blocks, three classes, each analyzed.
 > **Bad:** "This project is low voltage because the logic runs at 3.3 V." — the class follows the highest energy present anywhere in the block, not the average.
 
 ## 3. Safety Discipline
@@ -75,11 +75,12 @@ The class of a block is a **design-time declaration**, recorded with the schemat
 2. Loss of a sensor or control signal must drive the safe state, not the last state.
 3. H3 single-fault rule: one component failure must not create a hazard — fusing, isolation, and an independent disconnect carry this.
 4. H3 physical disconnect: the device exposes a way to be made safe without tools (plug, switch, breaker) and live work is performed only on de-energised, verified hardware.
-5. Firmware-controlled interlocks are recorded in the hazard analysis with a named hardware backstop; firmware is never the sole mitigation for H2/H3.
+5. H3 mains mechanical & earthing protection: any exposed conductive chassis or appliance housing maintains verified protective-earth (PE) bonding, mains wiring has mechanical strain relief, and primary-to-secondary creepage/clearance margins are verified before energising.
+6. Firmware-controlled interlocks are recorded in the hazard analysis with a named hardware backstop; firmware is never the sole mitigation for H2/H3.
 
 **Interaction with software.** Where firmware participates in a mitigation (watchdog, thermal cut-out loop, state machine), the hazard analysis names the firmware contract that implements it, and the software tech specs' testing rules cover it on the code side. The hardware side remains responsible for the backstop.
 
-> **Good:** "Thermal runaway: mitigation = (a) hardware thermal cut-out on the heater block [hardware owner], (b) firmware max-duty clamp + watchdog [firmware contract `oven_control`], (c) user procedure: never run unattended first use [procedure]."
+> **Good:** "Thermal runaway: mitigation = (a) hardware thermal cut-out on the heater block [hardware owner], (b) firmware max-duty clamp + watchdog [firmware contract `<output_control_system>`], (c) user procedure: never run unattended first use [procedure]."
 > **Bad:** "Thermal runaway handled in firmware." — single owner, no backstop, no residual-risk statement.
 
 ## 4. Design Lifecycle & Artifacts
@@ -115,7 +116,7 @@ hardware/
 
 - ECAD project sources are versioned in the project repository. Where the ECAD tool offers text-mergeable formats, those are the reviewable source; binary project files are tolerated but every *decision* must also be visible in a reviewable artifact (net labels, schematic text, or a written note).
 - The BOM is **generated** from the design sources. A hand-maintained BOM is a defect: it will drift.
-- Wiring documents state pin-to-pin connections as text-reviewable content, even when the tool can draw them.
+- Wiring documents state pin-to-pin connections as text-reviewable content, even when the tool can draw them. In firmware projects, `hardware/wiring/pin_map.md` is the shared seam between hardware and firmware (verified against the board user manual and MCU datasheet before schematic freeze).
 - Safety artifacts are dated and signed (name + date + outcome); an unsigned sign-off does not exist.
 
 > **Good:** `hardware/bom/bom.csv` carries a header line `# generated from schematics/power_chain.kicad_sch @ commit 8f3a2c — do not edit`.
@@ -125,8 +126,8 @@ hardware/
 
 Verification proceeds in order; each step's record lands in `hardware/safety/`:
 
-1. **Desk review** — schematic/rules review complete; for H2/H3 a named reviewer signs off.
-2. **Unpowered checks** — continuity, shorts, insulation, polarity, fuse presence and rating (mandatory for H3).
+1. **Desk review** — schematic/rules review complete, including primary-to-secondary creepage/clearance margins for H3; for H2/H3 a named human reviewer signs off (for solo H3 projects, the project lead signs a completed written H3 checklist; an agent never reviews or signs off its own output).
+2. **Unpowered checks** — continuity (including protective-earth bonding to any exposed conductive chassis), shorts, insulation resistance, physical creepage/clearance inspection, polarity, strain relief, fuse presence and rating (mandatory for H3).
 3. **Staged energising** — lowest energy first, current-limited supply or series lamp where applicable, voltages checked at each rail before loads are connected.
 4. **Functional verification** — each block performs its designed function under nominal conditions.
 5. **Load & thermal verification** (H2 ○ / H3 ✓) — worst-case expected load, temperature rise measured against the fail-safe thresholds; soak duration is a **decision point**.
@@ -148,7 +149,7 @@ Verification proceeds in order; each step's record lands in `hardware/safety/`:
 | Eagle / Fusion electronics | adequate; weaker automation surface |
 | EasyEDA / web tools | fine for throwaway work; weak source control story |
 
-**BOM generation** follows the ECAD tool's own exporter unless a project decision says otherwise. **Verification instruments** (multimeter, current-limited supply, isolation transformer, thermal measurement) are a per-project inventory decision recorded in the question catalog's answers — verification depth may not exceed what the inventory can actually measure.
+**BOM generation** follows the ECAD tool's own exporter unless a project decision says otherwise. **Verification instruments** (multimeter, current-limited supply, isolation transformer, thermal measurement) are a per-project inventory decision recorded in `project_understanding.md` (via the §11 question catalog) — verification depth may not exceed what the inventory can actually measure.
 
 ## 8. Workflow Integration
 
@@ -164,7 +165,7 @@ A mains-switched resistive heater, controlled by firmware through a semiconducto
 - **Blocks & classes:** mains input + switching element = H3; isolated control rail and sensor = H1. The sensor's probe touching the heated block is still H1 electrically but its failure mode is listed in the hazard analysis (loss of reading → fail-safe).
 - **H3 artifact set:** full hazard analysis incl. single-fault (switch element shorted → heater stuck on), fail-safe record (thermal cut-out as physical device, default-off drive), isolation/spacing review, unpowered checks, staged energising, load & thermal verification with soak.
 - **Firmware contract named in the analysis:** max-duty clamp + watchdog + sensor-fault state machine — covered by the software specs' tests; the hardware backstop remains the physical cut-out.
-- **Sign-off:** qualified reviewer (the project lead) signs before first mains connection; records live in `hardware/safety/`.
+- **Sign-off:** qualified reviewer (on a solo project, the project lead signing a completed written H3 checklist) signs before first mains connection; records live in `hardware/safety/`.
 
 The example is illustrative; the rules it demonstrates are the escalation table (§2), the fail-safe rules (§3), and the energising gate (§6).
 
@@ -195,13 +196,20 @@ Every question carries options and a recommendation; a planning round may accept
 | 4 | Are binary ECAD formats acceptable alongside text-reviewable artifacts? | strict text-only · pragmatic (binary + written decisions) | pragmatic |
 | 5 | Verification instrument inventory? | basic (DMM) · full (DMM + current-limited supply + isolation transformer + thermal measurement) | full for any H3 project; depth never exceeds the inventory |
 | 6 | Does the project deviate from the `hardware/` layout? | default layout · custom (state it) | default layout |
-| 7 | Who signs H3 energising sign-offs? | project lead · named second reviewer | project lead (named second reviewer when available) |
+| 7 | Who signs H3 energising sign-offs? | independent qualified reviewer · project lead (solo project, checklist-backed) | independent qualified reviewer when available; project lead with written H3 checklist on solo projects |
 | 8 | Load & thermal soak duration? | 15 min · 1 h · until thermal steady state | until thermal steady state |
 | 9 | Which standards reference governs spacing/insulation claims (if any)? | none (engineering judgment) · IEC 62368-1 · applicable local standard (e.g. AS/NZS series) | applicable local standard where the project will live near mains |
 | 10 | Is agent-driven ECAD design attempted? | yes (native or wrapper) · no | per project |
+
+## Amendments
+
+| What broke | Why | Rule | Where |
+|---|---|---|---|
+| *(None recorded yet — failure-mode-first entries land here per base §14.)* | — | — | — |
 
 ## Change Log
 
 | Change | Where |
 |---|---|
 | Initial creation — hardware design lifecycle, hazard-class safety model, verification gates (new spec) | all |
+| Spec-audit cleanup: layer tag tightened to `architecture layer (hardware)` (not companion); H3 solo-project checklist sign-off clarified; H3 protective-earth bonding, strain relief, and creepage/clearance checks added; `hardware/wiring/pin_map.md` firmware seam noted; Amendments section added per base §14 | §0, §2, §3, §5, §6, §11, Amendments |

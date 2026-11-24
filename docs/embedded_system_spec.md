@@ -4,7 +4,7 @@ This document specifies the architecture of firmware that runs **on an embedded 
 
 This document is **domain-free but hardware-aware**. It mandates shapes, contracts, and workflow for firmware; it never names a product feature. It does know about the realities firmware cannot abstract away: interrupts, fixed memory, real hardware parts, flash, and a toolchain that flashes a board. Where a rule is already stated in `base_tech_spec.md`, this document **realizes** it in firmware and says which base section it realizes — it never restates the rule. Code blocks are neutral examples or pseudocode; the names and shapes they introduce are normative. Concrete realizations — headers, types, build files, command lines — live in the language spec (Embedded C: `embedded_c_tech_spec.md`).
 
-**Sibling of `system_architecture_spec.md`, not a replacement for it.** The two documents are peers at the architecture layer. A project matches the spec that fits the surface: firmware images match this document; host-side services, desktop tools, and other process-based software match `system_architecture_spec.md`. A product with both sides carries both specs — each governs its own side, and the link between the two bus segments is an ordinary transport at the boundary. The vocabulary of systems, events, commands, and policies is shared between the two specs on purpose; where this document is silent on a shape that `system_architecture_spec.md` states and firmware needs, the same shape applies at firmware altitude. Where the layers appear to conflict with `base_tech_spec.md`, the base stands (base §2).
+**Sibling of `system_architecture_spec.md`, not a replacement for it.** The two documents are peers at the architecture layer. A project matches the spec that fits the surface: firmware images match this document; host-side services, desktop tools, and other process-based software match `system_architecture_spec.md`. **Applicability:** when a project contains no embedded firmware, this document is ignored in its entirety. A product with both sides carries both specs — each governs its own side, and the link between the two bus segments is an ordinary transport at the boundary. The vocabulary of systems, events, commands, and policies is shared between the two specs on purpose, **and this document — alongside `base_tech_spec.md` and the language spec — is self-contained for firmware-only projects**: it never depends on `system_architecture_spec.md` being present in the set. Where the layers appear to conflict with `base_tech_spec.md`, the base stands (base preamble).
 
 ## 0. Document Map
 
@@ -22,13 +22,13 @@ All planning artefacts live under `docs/` relative to the project root (paths ar
 | 6 | agent_workflow.md | `docs/agent_workflow.md` | Agent operating rules (§17) | Per project when agents are used |
 | 7 | worklog.md | `docs/worklog.md` | Append-only execution log, one entry per Task ID | Per project |
 
-The hardware side of the project adds one directory, not a numbered doc: **`docs/datasheets/`** holds every component's datasheet and reference manual (§4). Optional artefacts (component comparison tables, research notes, the spec-selection record) may join `docs/` outside the numbered set (base §1).
+Component documents (datasheets, reference manuals, errata sheets) live in the shared docs store under **`$WS_ROOT/ws-docs/`** and are tracked by reference from the project catalog — never copied into the project repository (base §3, §4 below). The project's connection-level pin/port map lives at **`hardware/wiring/pin_map.md`** (§4). Optional artefacts (component comparison tables, research notes, the spec-selection record) may join `docs/` outside the numbered set (base §1).
 
-**What the project understanding answers — the embedded checklist.** Every "recorded in the project understanding" statement in this spec resolves to this list (which extends the checklist that `system_architecture_spec.md` §0 keeps for process-based projects):
+**What the project understanding answers — the embedded checklist.** Every "recorded in the project understanding" statement in this spec resolves to this list:
 
 - The project idea, scope, and features — and the systems needed, their responsibilities, and their data contracts.
 - The **accepted stack** and its recorded objections (base §2 stack acceptance).
-- The **hardware component catalog** (§4): every selected part, its role, interface, criticality, why it was chosen, what was compared against it, and which documents in `docs/datasheets/` cover it.
+- The **hardware component catalog** (§4): every selected part, its role, interface, criticality, why it was chosen, what was compared against it, and which documents in the shared docs store (`$WS_ROOT/ws-docs/`) cover it.
 - The **mechanism adoption table** (§1): which of this spec's scalable mechanisms the project adopts, and the lean alternative it accepts for the rest.
 - Per-system execution decisions (§5, §12): dispatch context, queue depth, overflow policy, priority, period/deadline where timed; whether payloads ever cross a link (§5).
 - The **performance assessment** (§1.1): how important performance is to this product and in which dimensions, which internal accelerators the design depends on (and therefore requires of the MCU), which external offload parts it justifies (each one a component-catalog row), and which design measures carry the rest of the load.
@@ -141,13 +141,13 @@ Three tiers of code, plus the silicon beneath:
 │ Does NOT know: other systems' behavior, registers   │
 ├─────────────────────────────────────────────────────┤
 │ BASE LIBRARIES (incl. the HAL — §14)                │
-│ ws-hal-<family> │ ws-eventbus │ ws-ringbuffer │ ... │
+│ ws-hal-<family>-<lang> │ ws-bus-<lang> │ ...        │
 │ The ONLY code that touches registers                │
 │ Knows: nothing about systems or the app             │
 ├─────────────────────────────────────────────────────┤
 │ SILICON SUPPORT MATERIAL                            │
 │ CMSIS device headers, startup, linker scripts       │
-│ (dependency material, pinned in deps.json)          │
+│ (pinned in deps.json, linked from $WS_ROOT/ws-libs) │
 ├─────────────────────────────────────────────────────┤
 │ HARDWARE                                            │
 │ MCU + components (the catalog — §4)                 │
@@ -159,7 +159,7 @@ Three tiers of code, plus the silicon beneath:
 - The user entry point consumes only the public contract. Everything else is internal.
 - Systems consume base-lib surfaces and other systems' **shared-type** surfaces — never another system's behavior, never a register, never a vendor header.
 - Base libraries include nothing from systems or the app. The HAL includes only silicon support material (CMSIS device headers and the like).
-- **Register access exists only inside `ws-hal-*` base libraries.** A `volatile uint32_t *` to a peripheral outside the HAL is a defect, not a shortcut. This is the single rule that keeps a driver portable across MCU families and testable on the host (§16).
+- **Register access exists only inside `ws-hal-*` base libraries.** A raw memory-mapped register pointer to a peripheral outside the HAL is a defect, not a shortcut. This is the single rule that keeps a driver portable across MCU families and testable on the host (§16).
 - A third-party library that talks to hardware is wrapped by exactly one system (base §4).
 
 > **Good** — the sensor system drives its part through the HAL:
@@ -181,7 +181,7 @@ Three tiers of code, plus the silicon beneath:
 | 3. Core segment | Handlers run on a second core (ESP32, RP2040-class parts) | Inter-core queue with serialized payloads |
 | 4. Link segment | The system's peers live on another chip or host | UART/SPI/USB/network transport with serialized payloads |
 
-As in `system_architecture_spec.md` §2.5, there is **no forced end stage**: a power-management system stays Stage 1 forever, a telemetry system may be Stage 4 from day one. The planning stage for each system declares its target; the code is identical across shapes and only the transport beneath its contract changes. Which of these shapes the project uses at all is a §1 adoption decision.
+Realizes base §4 (no forced end stage): a power-management system stays Stage 1 forever, a telemetry system may be Stage 4 from day one. The planning stage for each system declares its target; the code is identical across shapes and only the transport beneath its contract changes. Which of these shapes the project uses at all is a §1 adoption decision.
 
 ## 3. Core Principles — the Embedded Realization
 
@@ -251,11 +251,11 @@ Firmware has a second inventory besides software: the **hardware**. A **componen
 
 Realizes base §5 — the vocabulary of events (broadcast, past-tense) and commands (directed, imperative), correlation, bounded history, and the dispatch shape is base §5's and is not restated. What firmware adds is everything that interrupts and fixed memory force:
 
-- **Static message path.** Queues, message slots, and payloads are statically allocated at their planned sizes. A message is copied by value into a queue slot; no message ever points at memory that can die before handling. Payload structs are the shared types of §6 — plain C structs with fixed-width fields (the language spec's `embedded_c_tech_spec.md` §9).
+- **Static message path.** Queues, message slots, and payloads are statically allocated at their planned sizes. A message is copied by value into a queue slot; no message ever points at memory that can die before handling. Payload types are the shared value types of §6 — fixed-width value records with no owning pointers (Embedded C realization: `embedded_c_tech_spec.md` §9).
 - **ISR-aware publishing.** Publishing from an interrupt enqueues and defers — it never runs a handler in interrupt context. The deferred dispatch happens in the target system's context (superloop turn or task). From an ISR, the overflow policy is always DropOldest or DropNewest — **Block is illegal in interrupt context**.
 - **Dispatch contexts are declared.** Each system declares where its handlers run (Stage 1–4, §2) and its queue depth, overflow policy, priority, and — for timed systems — period and deadline. These are the bus specifics base §5 defers to planning; they are recorded in `project_understanding.md`.
 - **Handlers stay short and bounded** (base §5: handlers return promptly; long work is offloaded and completion announced as an event). On firmware "long" has a number: a handler that can exceed its system's deadline budget must offload to a worker context or be split.
-- **Serialization is by shape, not by stage.** Base §5's rule maps directly: payloads that stay inside the image (Stages 1–2) are plain structs; every payload that crosses a core or link boundary (Stages 3–4) must be serializable — fixed-width value fields only, no pointers, registered with the transport's schema so the far side can decode. The universal header fields (type, source, timestamp, correlation id) are always wire-ready.
+- **Serialization by stage** (realizes base §5): payloads that stay inside the image (Stages 1–2) are plain value records; every payload that crosses a core or link boundary (Stages 3–4) must be serializable — fixed-width value fields only, no pointers, registered with the transport's schema so the far side can decode. The universal header fields (type, source, timestamp, correlation id) are always wire-ready.
 
 Good — ISR publishes and defers:
 
@@ -298,16 +298,17 @@ Bad — the same failure is swallowed: `initialize()` returns OK, sampling reads
 
 Realizes base §6's app-layer split — public contract, generated types re-export, hidden implementation, user-written entry point — with the firmware boot sequence behind it. The physical spellings are the language spec's (`embedded_c_tech_spec.md` §8). The four artifacts and their roles are the base's; firmware changes only the entry point's shape:
 
-- **Boot sequence** (the hidden implementation's startup): clock and board setup (via the HAL) → base libs ready → create the bus → initialize systems in declared order with their config paths and override sections (any essential rejection aborts boot) → start systems → send initial commands → hand control to the superloop or start the scheduler. After that, the app orchestrates **only** through the bus (base §4).
+- **Boot sequence** (the hidden implementation's startup): clock and board setup via a dedicated board-init contract (`ws_board_init()`, implemented in `boards/<board>/` as an isolated build target that owns boot-time HAL calls so the hidden app implementation stays board-agnostic and HAL-free) → base libs ready → create the bus → initialize systems in declared order with their config paths and override sections (any essential rejection aborts boot) → start systems → send initial commands → hand control to the superloop or start the scheduler. After that, the app orchestrates **only** through the bus (base §4).
 - **The user entry point** (`app/main.c`) owns the last word: it calls the public contract's start, then either runs the superloop turn function or starts the RTOS scheduler — the two shapes an embedded entry point can have. Adding a system never changes this file.
-- **Shutdown** is the base's lifecycle exception realized: drain the loop, `stop()` each system in reverse initialization order, then reset or sleep. There is no Stop command on the bus (base §5: shutdown is lifecycle, not messaging).
+- **Shutdown** is the base's lifecycle exception realized: drain the loop, `stop()` each system in reverse initialization order, then reset or sleep. There is no Stop command on the bus (base §4: shutdown is lifecycle, not messaging).
 
-Good — the user entry point stays a handful of lines:
+Good — the user entry point stays a handful of lines (C illustration; exact spelling owned by `embedded_c_tech_spec.md` §8.3):
 
 ```c
 // app/main.c — the user's file; includes only the public contract
 int main(void) {
-    if (!WS_OK(ws_app_start("config/firmware/app_cfg.h"))) { ws_app_panic(); }
+    ws_app_error_t err = ws_app_start("config/firmware/app_cfg.h");
+    if (WS_FAILED(err)) { ws_app_panic(err.message ? err.message : "start failed"); }
     for (;;) { ws_app_step(); }          // superloop shape
 }
 ```
@@ -325,11 +326,11 @@ Realizes base §7 — three tiers, single-pointed ownership, fail-loud, field-le
 | 2 — User overrides | only where a user surface exists: a display menu, a host link, a config file on a file system, a provisioned flash region | The product's user | Only fields the owning system has whitelisted |
 
 - **Tier 1 mechanics follow size.** A peripheral or system with a small setup gets **one config file — or a macro definition list** — kept in `config/firmware/`; a complex or large setup may be **split** (one file per peripheral or per system). Per-board projects keep a board file beside them (`boards/<board>/`), selected at build time. Whatever the shape, the rule is base §7's: the owning system owns the contract — fields, types, defaults, whitelist, restart markers — and is its only enforcer; the file is developer-owned and ships with the firmware.
-- **Compile-time vs runtime fields are declared.** Fields baked into the image are `requires_restart` by definition — the restart is a reflash. Runtime-tier fields follow base §8's hot-reload rule (field-level diff, `config.changed`, `config.requires_restart` escalation) on whichever surface carries them.
+- **Compile-time vs runtime fields are declared.** Fields baked into the image are `requires_restart` by definition — the restart is a reflash. Runtime-tier fields follow base §7's hot-reload rule (field-level diff, `config.changed`, `config.requires_restart` escalation) on whichever surface carries them.
 - **Clock speeds and pin maps live in config only.** Users of a HAL never compute dividers or mux values (§14) — they state target frequencies and pin assignments in config; the HAL derives the registers.
-- **No user surface, no Tier 2.** A product with a single button and no configuration omits Tier 2 entirely (base §8 allows this). What it may not omit is fail-loud: an invalid value anywhere is rejected and named.
+- **No user surface, no Tier 2.** A product with a single button and no configuration omits Tier 2 entirely (realizing base §7 for a device with no user surface). What it may not omit is fail-loud: an invalid value anywhere is rejected and named.
 
-Good — one small peripheral, one small config:
+Good — one small peripheral, one small config (C illustration; exact spelling owned by the language spec):
 
 ```c
 // config/firmware/uart_cfg.h — the whole setup, macro definition list
@@ -376,7 +377,7 @@ Good — a reconfigurable pipeline behind a declarative micro-graph. Bad — the
 
 ## 10. Policy Framework
 
-Realizes base §8's idea that behavior variation is data, not code: a **policy is a small value answering a fixed question**, and one engine applies it; swapping a policy replaces the value, never the system's code. Systems own their policies; there is no global policy object. Firmware's policy dimensions cluster around the things devices actually vary:
+Extends base §4 and §7's separation of behavior from configuration: a **policy is a small value answering a fixed question**, and one engine applies it; swapping a policy replaces the value, never the system's code. Systems own their policies; there is no global policy object. Firmware's policy dimensions cluster around the things devices actually vary:
 
 | System | Policy | Question it answers | Good default |
 |---|---|---|---|
@@ -390,7 +391,7 @@ Realizes base §8's idea that behavior variation is data, not code: a **policy i
 | Display | Brightness & timeout | How bright, when to blank | Auto-dim after 30 s |
 | Watchdog | Feed policy | Who may feed, when | Only on full system liveness sweep |
 
-The pattern is data-shaped in C too: a policy is a small const struct (or enum) held by the owning system and consulted at its decision points; the swap is a different value, the system's code is unchanged. The concrete C idiom (the `k_<name>` const-table naming for policy values, function-pointer tables where a strategy needs behavior) is the language spec's (`embedded_c_tech_spec.md` §4, §11).
+The pattern is data-shaped at firmware altitude: a policy is a small immutable value held by the owning system and consulted at its decision points; swapping a policy replaces the value while the system's code stays unchanged. The concrete realization (const-table naming, dispatch tables where a strategy needs behavior) belongs to the language spec (Embedded C: `embedded_c_tech_spec.md` §4, §11).
 
 > **Good** — `s_sampling.policy = &k_policy_fast;` replaces one const struct; the sampling system is untouched.
 >
@@ -398,7 +399,7 @@ The pattern is data-shaped in C too: a policy is a small const struct (or enum) 
 
 ## 11. Error Handling & Fault Policy
 
-Realizes base §4 (errors are values, typed, with code plus optional message and source) and base §6 (per-system error-code catalogs). On firmware the realization is heap-free: message and source point at **static storage** (string literals in flash), the catalog lives in `project_understanding.md` alongside each system's code enum, and the same three severity classes as `system_architecture_spec.md` §11.3 apply: **Recoverable** (retry or fallback), **Degraded** (continue with reduced capability, health reflects it), **Fatal** (the system cannot continue).
+Realizes base §4 (errors are values, typed, with code plus optional message and source) and base §6 (per-system error-code catalogs). On firmware the realization is heap-free: message and source point at **static storage** (string literals in flash), the catalog lives in `project_understanding.md` alongside each system's code enum, and every error value carries one of three fixed severity classes: **Recoverable** (retry or fallback), **Degraded** (continue with reduced capability, health reflects it), or **Fatal** (the system cannot continue).
 
 What firmware adds is a **fault policy** for the things error values cannot express:
 
@@ -411,9 +412,11 @@ Good — the failure is a typed value with a route:
 
 ```text
 ws_storage_error_t { code = WS_STORAGE_MEDIA_FULL,
+                     severity = WS_SEVERITY_RECOVERABLE,
                      message = "record ring exhausted (config/firmware/storage_cfg.h)",
                      source = "storage_system.append" }
-→ Recoverable: storage policy rotates a sector; on repeated failure, Degraded + storage.full event
+→ Recoverable: storage policy rotates a sector; on repeated failure, return a new
+  error value with severity = WS_SEVERITY_DEGRADED + emit storage.full event
 ```
 
 Bad — the failure is a hang: `while (!ready) {}` in an init path with no timeout, no error value, no watchdog.
@@ -436,7 +439,7 @@ Bad — the failure is a hang: `while (!ready) {}` in an init path with no timeo
 | ISR entry | `publish_from_isr` → deferred turn | `publish_from_isr` → task notification |
 | Lifecycle | before the loop starts / after it drains | before the scheduler starts / after it stops |
 
-**Real-time discipline** (base §9's "time is a test dimension" applied to design): every timed system declares period, deadline, and priority in the understanding; handler budgets are checked against them at plan review; priorities are assigned by deadline, not by taste; and a design that only meets its deadlines on average is redesigned, not tuned. Stack and RAM budgets per context are declared alongside — the language spec's build enforces what can be enforced (size reports, stack-usage analysis; `embedded_c_tech_spec.md` §3).
+**Real-time discipline** (base §13's "time is a test dimension" applied to design): every timed system declares period, deadline, and priority in the understanding; handler budgets are checked against them at plan review; priorities are assigned by deadline, not by taste; and a design that only meets its deadlines on average is redesigned, not tuned. When an RTOS is adopted, the HAL's monotonic timebase must live on a dedicated hardware timer (or explicit tick hook) so it never collides with the RTOS's own tick interrupt. Stack and RAM budgets per context are declared alongside — the language spec's build enforces what can be enforced (size reports, stack-usage analysis; `embedded_c_tech_spec.md` §3).
 
 ## 13. Default Middleware & the Override Protocol
 
@@ -448,7 +451,7 @@ Firmware repeatedly needs the same three capabilities, and picking them per proj
 | Graphics (when a display UI exists) | **LVGL** | Mature, widget-complete, C-native, MIT, well-documented, display-driver seam matches our HAL split |
 | File system (when named files are needed) | **FatFS** | Small, battle-tested, C-native, works on raw block media our HAL exposes |
 | Silicon support (STM32) | **CMSIS device headers + our `ws-hal-*`** | Register-level truth without vendor HAL lock-in |
-| HAL | **`ws-hal-<family>` from `ws-base-libs`** | Ours, uniform across families, per-peripheral headers (§14) |
+| HAL | **`ws-hal-<family>-<language>` from `ws-base-libs`** (e.g. `ws-hal-stm32f7-embedded-c`) | Ours, uniform across families, per-peripheral headers (§14), language-suffixed per base §8 |
 | Flash/debug tooling | whatever the provider workspace pins (§15) | Tooling is environment, not code — it is pinned in the workspace |
 
 Two hard rules on top of the table:
@@ -469,18 +472,18 @@ Two hard rules on top of the table:
 
 ## 14. The Embedded Base Library (HAL) & Dependency Strategy
 
-Realizes base §8 (decision tree, workshop → publish → consume, manifest discipline) for the embedded case. The HAL is a base library like any other — general-purpose, project-free, consumed exactly like a third-party lib — with one addition to the family's lib inventory: **one HAL lib per device family**, e.g. `ws-hal-stm32f3`, `ws-hal-stm32f4`, `ws-hal-stm32h7`, `ws-hal-esp32`. Apply base §8's decision tree first: the `ws-base-libs` organisation may already carry the family and the driver; **use existing base libs when they exist, create them when they are missing** — never fork around them.
+Realizes base §8 (decision tree, workshop → publish → consume, manifest discipline, language-suffixed naming) for the embedded case. The HAL is a base library like any other — general-purpose, project-free, consumed exactly like a third-party lib — with one addition to the family's lib inventory: **one HAL lib per device family and language**, named `ws-hal-<family>-<language>` (e.g. `ws-hal-stm32f4-embedded-c`, `ws-hal-stm32f7-embedded-c`, `ws-hal-stm32h7-embedded-c`, `ws-hal-esp32-embedded-c`; referred to generically as `ws-hal-*`). Apply base §8's decision tree first: the `ws-base-libs` organisation may already carry the family and the driver; **use existing base libs when they exist, create them when they are missing** — never fork around them.
 
 **Shape of a HAL lib** (the permanent layout is the language spec's — `embedded_c_tech_spec.md` §11):
 
 - **Per-peripheral headers, not one mega-header.** Each peripheral is its own public header — `<ws/hal/stm32f4/gpio.h>`, `i2c.h`, `uart.h`, `adc.h`, `timer.h`, `rcc.h`, `flash.h` — so a project includes only what its board uses. A header **includes its own dependency headers**: `i2c.h` pulls in `rcc.h` (clock enable) and `gpio.h` (pin setup) internally, because that is what using I2C requires. The user never does setup before use; the header's implementation does.
 - **The user surface is config → init → interface.** The user configures the peripheral (in the config file or macro list, §8), calls init, and calls the interface — read/write, enable/disable, start/stop, callbacks. The user never touches registers and never computes clock speeds: **clock trees, dividers, and pin muxing are config inputs** (target frequency, pin assignment) that the HAL derives.
-- **Well-defined docs are part of the lib, not a follow-up.** Every HAL and base lib carries: a README (purpose, quick start, full config reference with every field and default), per-header API documentation, an examples directory with one small working example per peripheral, and a quirks/errata section naming the hardware surprises the lib absorbs. A lib without docs is not promotable (base §8: documentation is a lifecycle requirement).
+- **Well-defined docs are part of the lib, not a follow-up.** Every HAL and base lib carries: a README (purpose, quick start, full config reference with every field and default), per-header API documentation, an examples directory with one small working example per peripheral, and a quirks/errata section naming the hardware surprises the lib absorbs. A lib without docs is not promotable (promotion gate in this spec and the language spec).
 - **Host-testable seam.** The HAL's headers define the access shape systems use; the same shape is implementable by a host-side fake, so systems built on the HAL are unit-testable on the host (§16). This is why the interface is behavioral (init/read/write), not register-shaped.
 
-**Silicon support material** (CMSIS device headers, startup code, linker scripts) is **dependency material**: obtained through `deps.json` at a pinned ref like every other dependency (base §8 manifest discipline), never vendored ad hoc into the tree. It is consumed only by `ws-hal-*` libs.
+**Silicon support material** (CMSIS device headers, startup code, linker scripts) is **dependency material**: pinned in `deps.json`, materialised into `$WS_ROOT/ws-libs/` by `sync`, and linked by the build like every other dependency (base §3, §8) — never copied or vendored ad hoc into the project tree. It is consumed only by `ws-hal-*` libs and board startup wiring.
 
-Good — a peripheral used through the HAL:
+Good — a peripheral used through the HAL (C illustration; exact spelling owned by the language spec):
 
 ```c
 // user code — config already declared in config/firmware/i2c_cfg.h
@@ -499,18 +502,18 @@ GPIOA->MODER = (GPIOA->MODER & ~0xF0) | 0xA0;   // pin mux by hand
 
 ## 15. Embedded Workspaces
 
-Building, flashing, and debugging firmware is environment work, and environment drift is how "it builds on my machine" reaches hardware. The family keeps it in one place: a **workspaces repository** — the single repository that hosts every workspace, whatever its kind — with **one workspace per provider** (STM32, Espressif, Nordic, …) inside it. An embedded workspace is the complete, containerized environment for its provider's devices: toolchain, flashing and debug tooling, probe configuration, and monitoring.
+Building, flashing, and debugging firmware is environment work, and environment drift is how "it builds on my machine" reaches hardware. The family keeps it in one namespace: the **`ws-workspaces` organisation** — one repository per containerized workspace, whether embedded (one per MCU provider: `stm32`, `esp32`, `nrf52`, …) or non-embedded (language/stack workspaces like `cpp23`, `web-ts-vite`, …), cloned 1:1 into `$WS_ROOT/ws-workspaces/<workspace>/`. An embedded workspace is the complete, containerized environment for its provider's devices: toolchain, flashing and debug tooling, probe configuration, and monitoring.
 
 **What a workspace is:**
 
-- **One per provider, in the shared workspaces repo.** A project records which workspace it uses (`stm32/`, `esp32/`, …) in `project_understanding.md`; two projects on the same provider share one workspace instead of drifting apart.
+- **One repo per provider, in the `ws-workspaces` organisation.** A project records which workspace it uses (`ws-workspaces/stm32`, `ws-workspaces/esp32`, …) in `project_understanding.md`; two projects on the same provider share one workspace and pin its version independently of every other workspace.
 - **Runs inside a Docker container.** The toolchain pin, the flash tools, and the debug server live in the image; the same image serves a developer laptop and CI. The workspace image name and tag are pinned in the workspace repo, and the project's canonical command set (the language spec's `embedded_c_tech_spec.md` §3) invokes everything through it.
 - **Builds, flashes, and debugs.** The workspace carries the build entry points, the flash/verify flow, and the debug configuration (probe setup, GDB server, openocd/pyOCD/probe-rs config as the provider needs — tooling is environment and may be vendor or open tooling; what it may not be is unpinned).
 - **Good monitoring features are part of the definition, not a bonus.** At minimum: console streaming (UART/RTT/semihosting) with capture to file, live watch of declared variables, flash-and-verify with a result report, per-build size and RAM reports, reset-reason and hard-fault capture, and a single `monitor` entry point that aggregates what a debugging session needs. If a project's user test requires seeing device behavior, the workspace is where the seeing happens (§16's gate 4).
 - **Hardware attachment is declared.** Which probe, which device, which serial endpoints — recorded in the workspace config and echoed in the understanding, so an agent or a human knows what "flash" means before running it.
 - **It sees the shared root.** The container mounts or syncs `$WS_ROOT` (base §3), so the project's pinned libs and shared tools sit exactly where every agent and developer expects them — no per-project downloads.
 
-The workspace repo follows the base's repository discipline (base §3: one home per repo type — apps, base libs, sandboxes, and now workspaces); its GitHub home and naming are recorded in the project's selection record when a project adopts it. Workspaces are never a build dependency of firmware code: the firmware's build is defined by the repo's own build files; the workspace only provides the environment they run in.
+Workspaces follow the base's repository discipline (base §3: one home per repo type — apps, `ws-base-libs`, `ws-sandboxes`, and `ws-workspaces`); the adopted workspace repo and tag are recorded in the project's understanding. Workspaces are never a build dependency of firmware code: the firmware's build is defined by the repo's own build files; the workspace only provides the environment they run in.
 
 > **Good** — one command surface, one environment:
 > ```text
@@ -585,7 +588,7 @@ Realizes base §13 (standalone-testable systems, standalone base libs, time as a
 Realizes base §11 (the main agent plans and reviews; sub-agents execute self-contained briefs; the main agent never writes project code). When agents build firmware, `docs/agent_workflow.md` is created (base §1 doc 6) and this section's minimums are its floor:
 
 - **Reading order before any code change** for the main agent: this spec → `project_understanding.md` → `project_plan.md` (the task) → `testing_spec.md`. Sub-agents read none of these — they receive a self-contained brief (base §9).
-- **Dependencies**: read `deps.json` first (base §8). No ad-hoc dependency, no vendored source drop, no editing anything under `third_party/`.
+- **Dependencies**: read `deps.json` first (base §8). No ad-hoc dependency, no vendored source drop, no editing synced checkouts under `$WS_ROOT/ws-libs/` (modify base libs via the workshop flow, base §8).
 - **Hardware truth**: the shared docs store (§4) is the authority for register-level facts, and register-level work happens only inside `ws-hal-*` libs (§2). A task that needs a register fact names the document in its brief.
 - **Environment discipline**: build, flash, and debug only through the project's workspace (§15) — the canonical command set, inside its container. An agent never installs toolchains ad hoc.
 - **Hardware escalation**: flashing, on-target debugging, and HIL runs require an attached device. An agent without hardware produces the artifact, runs every host-side gate, and escalates the on-target step to whoever holds the board — it never claims an untested flash.
@@ -602,7 +605,7 @@ Everything agent-specific lives in `docs/agent_workflow.md`, everything git-spec
 | Registers only inside `ws-hal-*` libs | `volatile` register pokes scattered through systems |
 | Each component driven by exactly one system | Three systems bit-banging the same I2C bus |
 | Component catalog links part → system → datasheet | A BOM in someone's head and a "sensor driver" with no part number |
-| Datasheet + reference manual in `docs/datasheets/` | Register values from memory or from a forum post |
+| Datasheet + reference manual in `$WS_ROOT/ws-docs/`, tracked by reference | Register values from memory or from a forum post |
 | Essential vs optional criticality per component | Every missing part is either a crash or a shrug |
 | HAL header includes its own dependencies (rcc, gpio) | User must init clocks and pins before every driver call |
 | Clock/pin values from config; HAL derives registers | Hand-computed dividers and mux magic numbers in code |
@@ -652,6 +655,12 @@ Everything agent-specific lives in `docs/agent_workflow.md`, everything git-spec
 
 ---
 
+## Amendments
+
+| What broke | Why | Rule | Where |
+|---|---|---|---|
+| *(None recorded yet — failure-mode-first entries land here per base §14.)* | — | — | — |
+
 ## Change Log
 
 | Change | Where |
@@ -661,3 +670,5 @@ Everything agent-specific lives in `docs/agent_workflow.md`, everything git-spec
 | Lead decisions recorded: simulation method fixed as a hybrid — existing simulators (fake HAL, real-UI-stack host simulator, MCU emulators) wrapped by a required sim harness for agent/human access (§16.1); web debug & observability tool specified language-agnostically (§15.1) — translate layer + web frontend over two providers, shared-lib feature flow, declared access levels (localhost / tunnel / authenticated), accepted stack pinned (C++ translate layer; TypeScript + Vite + Tailwind web frontend); workspaces see `$WS_ROOT` (base §3) | §0 checklist, §15, §15.1, §16.1, §18 |
 | Component documents moved to the shared docs store (`$WS_ROOT/ws-docs/`, base §3) — tracked by reference from the project catalog, never copied into the project repo; only project-specific documents stay in the project | §4 |
 | Component-document download becomes an early project task (not lazy retrieval); the pin/port map (`hardware/wiring/pin_map.md`) is a required artifact alongside the catalog — drafted at planning, verified against board manual + MCU datasheet before the schematic is frozen | §4 |
+| Spec-audit cleanup: removed dangling `system_architecture_spec.md` fallback authority (B2 — firmware sets are now self-contained); swept stale `docs/datasheets/` leftovers (§0, §18); fixed broken `base §8` → `base §7` references (§8, §10); aligned HAL/base-lib naming (`ws-hal-<family>-<language>`) and `$WS_ROOT/ws-libs/` linking with base §3/§8 (§2, §13, §14); clarified boot-time board-init HAL seam (§7); added RTOS tick vs HAL timebase non-collision rule (§12); added Amendments section per base §14 | preamble, §0, §2, §7, §8, §10, §11, §12, §13, §14, §18, Amendments |
+| Lead decision: workspaces move from a single monorepo to the `ws-workspaces` GitHub organisation (one repo per workspace, e.g. `ws-workspaces/stm32`, cloned 1:1 into `$WS_ROOT/ws-workspaces/<workspace>/`) | §15 |

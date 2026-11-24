@@ -7,7 +7,7 @@
 - **Name / home:** `reflow_oven` — a private repository on the lead's GitHub account (base §3: apps live there; repo name = app name = project root name).
 - **Creation:** the **lead** creates it (agents never run `gh repo create`). At plan Phase 0 the agent hands the lead the request block (§8) and verifies the result before dependent work.
 - **Remote:** `origin` → `git@github.com:<owner>/reflow_oven.git` (SSH); credentials never embedded in URLs.
-- **`.gitignore` lands before the first commit** (build outputs, `build/`, `tmp/`, dependency fetch dirs — `third_party/` content is manifest-fetched, not committed).
+- **`.gitignore` lands before the first commit** (`build/`, `tmp/` — dependencies link from `$WS_ROOT/ws-libs/` via `deps.json`, never copied into the project source tree).
 
 ## 2. Branch model — task branches + direct merge (lead decision)
 

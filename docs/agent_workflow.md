@@ -14,7 +14,7 @@ The spec set → `project_understanding.md` → `project_plan.md` (the task) →
 
 ## 3. Executor rules
 
-- **Dependencies:** read `deps.json` first. No ad-hoc dependency, no vendored source drop, never edit anything under `third_party/`.
+- **Dependencies:** read `deps.json` first. No ad-hoc dependency, no vendored source drop, never edit synced checkouts under `$WS_ROOT/ws-libs/` (modify base libs via the workshop flow, base §8).
 - **Hardware truth:** the shared docs store (`$WS_ROOT/ws-docs/`, `embedded_system_spec.md` §4) is the authority for register-level facts; a brief that needs one names the document. Register-level work happens only inside `ws-hal-stm32f7-embedded-c` (or later `ws-hal-*`) libs.
 - **Environment:** build, flash, debug only through the `stm32/` workspace container and the canonical commands — an agent never installs toolchains ad hoc.
 - **Hardware escalation:** flashing, on-target debugging, and HIL runs need an attached device. An agent without hardware produces the artifact, runs every host-side gate, and **escalates the on-target step to whoever holds the board** — it never claims an untested flash.

@@ -1,6 +1,6 @@
 # Spec Selection Record — Reflow Oven Controller (`embedded_core`)
 
-**Date:** 2026-11-07 · **Project root:** `reflow_oven/` (the `embedded_core` workspace serves several projects; per base §3 the root directory carries the app name — created 2026-11-07) · **Spec library:** `~/Projects/tech-specs/`
+**Date:** 2026-11-07 (updated 2026-11-24 after spec-audit cleanup) · **Project root:** `reflow_oven/` (the `embedded_core` workspace serves several projects; per base §3 the root directory carries the app name — created 2026-11-07) · **Spec library:** `~/Projects/tech-specs/`
 
 **Project in one paragraph.** A reflow-soldering oven controller built from a desktop oven (NZ, 240 V mains). RTOS firmware on an STM32F7 Discovery board (candidates: STM32F746G-DISCO, STM32F769I-DISCO) reads a K-type thermocouple via a MAX31855 amplifier, drives a Crydom D2410PG SSR (via BC547B) switching the heating elements, and runs closed-loop reflow profiles. Power chain: mains → PMT-12V35W2BA (12 V 35 W) → LM2596TV-ADJG buck → board rails. On-device touchscreen GUI: run profiles, live temperature-vs-time graph, profile create/select, past-run logs. Bus-mediated pub/sub systems, each owning its data. Side experiment: agent-driven KiCad schematic design (native or via a wrapper). Post-v1 feature: remote access from the lead's localhost (initial thought: ESP32 for WiFi; open to alternatives).
 
@@ -11,9 +11,13 @@
 | base | `base_tech_spec.md` | mandated | included by definition in every set | shared process, principles, contracts, planning, workflow |
 | language | `embedded_c_tech_spec.md` | language | spec: "It applies to every project whose firmware is written in C." · prompt/stack: accepted stack is Embedded C firmware | C/CMake realization of the base |
 | architecture | `embedded_system_spec.md` | direct | spec: "firmware images match this document" · prompt: "rtos based" MCU firmware driving real hardware | firmware architecture at firmware altitude |
-| architecture (hardware companion) | `hardware_tech_spec.md` | direct | spec: "It applies only when a project includes custom hardware…" · prompt: design the hardware schematic, 240 V oven conversion, SSR/power chain | hardware design lifecycle, hazard-class safety, verification gates — **NEW this session** |
+| architecture (hardware) | `hardware_tech_spec.md` | direct | spec: "It applies only when a project includes custom hardware…" · prompt: design the hardware schematic, 240 V oven conversion, SSR/power chain | hardware design lifecycle, hazard-class safety, verification gates — **NEW this session** |
 
-Chain: `hardware_tech_spec.md` and `embedded_system_spec.md` → `embedded_c_tech_spec.md` → `base_tech_spec.md`. `hardware_tech_spec.md` is language-unbound and also sits on the base alone. Companion closure satisfied.
+Chains:
+- Firmware: `embedded_system_spec.md` → `embedded_c_tech_spec.md` → `base_tech_spec.md`.
+- Hardware: `hardware_tech_spec.md` → `base_tech_spec.md` (independent architecture-layer spec; language-unbound, not a companion of any software spec).
+
+Companion closure satisfied.
 
 ## Accepted stack (doc 2's first round ratifies this; it does not re-open it)
 
@@ -40,7 +44,7 @@ Chain: `hardware_tech_spec.md` and `embedded_system_spec.md` → `embedded_c_tec
 ## Gaps and their disposition
 
 1. **Hardware design / mains safety** — closed this session by authoring `hardware_tech_spec.md` (new universal spec; summary-first gate approved by the lead with revision: generic "software tech specs", `embedded_system_spec.md` named only as an example). Recursion test: domain-free ✓, recurring ✓, not owned ✓.
-2. **Base-lib workshop infrastructure** — open decision, not a spec gap: base §3/§8 assume `$WS_ROOT` (`~/ws/`) and a `ws-base-libs` org; neither exists on this machine (repos live under `~/Projects/`). Options for doc 2/5: create `~/ws/` per spec · record a deliberate deviation · adjust spec (lead's explicit call). See the spec review.
+2. **Base-lib workshop infrastructure** — resolved by base §3's Phase-0 bootstrap rule (amended 2026-11-07 / 2026-11-24): `$WS_ROOT` (`~/ws/`), `ws-tools/sync`, and the `ws-base-libs` / `ws-sandboxes` / workspaces GitHub orgs are stood up on first use in Phase 0. See `spec_review_notes.md`.
 3. **Reflow-domain concerns** (profile persistence, run logs, thermal-runaway protection, SSR zero-cross cadence) — project-specific by design; `project_understanding.md` absorbs them.
 
 ## Assumptions accepted (round 1, all defaults)
@@ -57,9 +61,9 @@ Chain: `hardware_tech_spec.md` and `embedded_system_spec.md` → `embedded_c_tec
 - KiCad wrapper: spike → if promoted, governance home + `python_tech_spec.md` authoring.
 - Remote-access transport: ESP32 vs the boards' **on-board Ethernet + RJ45** (verified on both Discovery boards; F769 also has PoE + a WiFi-daughterboard connector) vs USB — decide at that feature's planning.
 
-## Proposed changes to existing specs (proposals only — the lead decides; nothing applied)
+## Proposed changes to existing specs (audit status)
 
-Full analysis in `spec_review_notes.md`. Headline: base §6 uses "internal header" language despite promising no language mechanics; base §14's amendments mechanism conflicts with its own Change Log format; "round" carries two meanings in §2; `system_architecture_spec.md`'s summary lacks an applicability statement; `embedded_system_spec.md` defers to a spec a firmware-only set does not contain; `$WS_ROOT`/`sync`/`ws-base-libs` are assumed but never bootstrapped.
+Full analysis and resolution status in `spec_review_notes.md`. On 2026-11-24 (lead-directed spec cleanup), A1–A8 (`base_tech_spec.md`), B1 (`system_architecture_spec.md` applicability), B2 (`embedded_system_spec.md` / `embedded_c_tech_spec.md` self-sufficiency), cross-spec alignment (`$WS_ROOT/ws-libs/` linking, `ws-<name>-embedded-c` naming, `WS_ERROR_TYPE` severity, `board_init.c` HAL seam, host+target presets), and `hardware_tech_spec.md` tightening were applied to the canonical library and re-staged into `docs/`. Remaining open proposals: B3 (mixed C/C++ firmware pairing) and B4 (library filename `_tech_spec` vs `_spec` convention).
 
 ## Staged into `docs/` (Phase 6)
 

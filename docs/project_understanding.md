@@ -90,7 +90,7 @@ Enforcement lives in the owning systems (commands carry an actor; the handler ch
 
 - **Dimensions:** touch-to-visual response ≤ 100 ms; temp sampling sustained 10 Hz for hours (a full reflow run, hours of soak runs); graph updates coalesced to 10 Hz redraw; control loop 1 Hz with a 2 s output window; boot-to-ready ≤ 5 s; log write latency invisible to the run.
 - **Levers:** design first — telemetry coalescing to render cadence, deferred SD writes (run_logger buffers, flushes 1 Hz), double-buffered framebuffers; internal accelerators — FPU (PID), LTDC + DMA2D (framebuffer/blend; LVGL flush over DMA where the driver allows), SPI + DMA for MAX31855 reads; external offload — the **MAX31855 itself** (ADC, cold-junction compensation, linearisation, digital interface — catalog row §5).
-- **Budgets:** flash ≤ 800 KB (80 % of 1 MB), RAM ≤ 240 KB (≈70 % of 340 KB) including framebuffers/SDRAM use; stack per task budgeted at plan time; gate-1 facts (embedded_c §14 D6).
+- **Budgets:** flash ≤ 800 KB (80 % of 1 MB), RAM ≤ 240 KB (75 % of 320 KB general SRAM: 64 KB DTCM + 240 KB SRAM1 + 16 KB SRAM2 per DS10916 Rev 5; framebuffers live in external 8 MB SDRAM); stack per task budgeted at plan time; gate-1 facts (embedded_c §14 D6).
 
 ## 5. Hardware Component Catalog (embedded_system_spec §4)
 
@@ -101,7 +101,7 @@ Component documents (datasheets, reference manuals, errata) are tracked **by ref
 | STM32F746G-DISCO | MCU + display + touch + ST-Link carrier | LTDC RGB 480×272; FT5336/FT6x06 I2C touch; SDMMC; SPI; 5 V in | Essential | lead's candidate set; chosen over F769I-DISCO (DSI bring-up cost) | `ws-hal-stm32f7-embedded-c` (create) | `STM32F746NG_datasheet.pdf`, `STM32F746_reference_manual.pdf`, `STM32F746_errata.pdf`, `UM1907_board_user_manual.pdf` |
 | PMT-12V35W2BA | mains → 12 V 35 W AC/DC supply | mains in, 12 V out | Essential | on hand | n/a (power) | `PMT-12V35W2BA_datasheet.pdf` |
 | LM2596TV-ADJG | buck 12 V → 5 V board rail | analog power | Essential | on hand | n/a (power) | `LM2596_datasheet.pdf` |
-| D2410PG | SSR, switches oven heater (240 VAC ≤ 10 A) | DC control input, driven low-side | Essential | on hand | driven via `ws-hal-stm32f7` timer/GPIO | `D2410PG_datasheet.pdf` |
+| D2410PG | SSR, switches oven heater (240 VAC ≤ 10 A) | DC control input, driven low-side | Essential | on hand | driven via `ws-hal-stm32f7-embedded-c` timer/GPIO | `D2410PG_datasheet.pdf` |
 | BC547B | NPN driver for SSR control input | GPIO → base (resistor) | Essential | on hand | n/a | `BC547B_datasheet.pdf` |
 | MAX31855 eval board | K-type amp + CJC + digital output | SPI (3.3 V) | Essential | on hand; eval board avoids custom cold-junction design | `ws-hal-stm32f7-embedded-c` SPI (+ system driver in `temp_sampling`) | `MAX31855_datasheet.pdf` |
 | K-type thermocouple | temperature probe in oven chamber | analog to MAX31855 | Essential | on hand | n/a | `K_type_thermocouple_notes.pdf` (or none) |
@@ -111,7 +111,7 @@ Component documents (datasheets, reference manuals, errata) are tracked **by ref
 | Schottky diodes, resistors, capacitors | passives: buck support, SSR drive, decoupling, input protection | — | Essential/Optional per use | on hand | n/a | per part as used |
 | microSD card (≥ 1 GB) | profiles + run logs | SDMMC, FatFS | Essential (fail loud if absent at boot) | slot on board | FatFS + `ws-hal-stm32f7-embedded-c` SDMMC | — |
 | Desktop oven | the plant (appliance modification) | 240 VAC | Essential | on hand | n/a | oven manual |
-| **Thermal cut-out (TO PROCURE)** | hardware backstop for runaway (hardware_tech_spec H3 fail-safe rule 5) | mechanical, series with heater | Essential | **not on hand — required by the hazard model** | n/a | datasheet when chosen |
+| **Thermal cut-out (TO PROCURE)** | hardware backstop for runaway (hardware_tech_spec H3 fail-safe rule 6) | mechanical, series with heater | Essential | **not on hand — required by the hazard model** | n/a | datasheet when chosen |
 | **Mains fuse + holder (TO PROCURE)** | H3 single-fault rule | series with mains feed | Essential | **not on hand — required** | n/a | datasheet when chosen |
 
 **Hazard classes (hardware_tech_spec §2):** mains input + SSR + oven wiring = **H3**; 12 V / buck power block = **H2**; MCU/logic/sensor rails = **H1**. Full hazard analysis, fail-safe record, and verification records live in `hardware/safety/` (hardware tasks, plan phases).
@@ -138,11 +138,12 @@ RTOS = FreeRTOS · Graphics = LVGL · File system = FatFS · Silicon support = C
 
 ## 8. Workspace & Toolchain Answers
 
-**Workspace (embedded_system_spec §15):** provider workspace `stm32/` in the shared workspaces repo; runs in the pinned Docker image; sees `$WS_ROOT`. Hardware attachment: **on-board ST-Link/V2-1 via USB** (flash/verify, GDB, virtual COM console). Canonical command set — invoked verbatim by humans, agents, CI, briefs:
+**Workspace (embedded_system_spec §15):** provider workspace `ws-workspaces/stm32` (cloned into `$WS_ROOT/ws-workspaces/stm32/`); runs in the pinned Docker image; sees `$WS_ROOT`. Hardware attachment: **on-board ST-Link/V2-1 via USB** (flash/verify, GDB, virtual COM console). Canonical command set — invoked verbatim by humans, agents, CI, briefs:
 
 ```text
-scripts/build.sh <debug|release>   scripts/test.sh        scripts/flash.sh
-scripts/monitor.sh                 scripts/lint.sh        scripts/format.sh
+scripts/build.sh <host-debug|host-release|target-debug|target-release|all>
+scripts/test.sh        scripts/flash.sh       scripts/monitor.sh
+scripts/lint.sh        scripts/format.sh
 ```
 
 **Toolchain answers (embedded_c_tech_spec §14).** Unanswered items default to the spec's recommendation and are flagged `assumed default`:
@@ -151,7 +152,7 @@ scripts/monitor.sh                 scripts/lint.sh        scripts/format.sh
 |---|---|---|
 | D1 | C dialect | C17 everywhere (`assumed default`) |
 | D2 | Compiler pin | `arm-none-eabi-gcc`, minimum **13.2** (`assumed default`) |
-| D3 | Presets | `CMakePresets.json`: `debug`, `release` (`assumed default`) |
+| D3 | Presets | `CMakePresets.json`: `host-debug`, `host-release`, `target-debug`, `target-release` (`assumed default`) |
 | D4 | Build dirs | `build/<preset>` (`assumed default`) |
 | D5 | Task scripts | the six wrappers above, run through the `stm32/` workspace container |
 | D6 | Size/stack budgets | flash ≤ 800 KB, RAM ≤ 240 KB, stack per task at plan; gate-1 enforced |
@@ -163,7 +164,7 @@ scripts/monitor.sh                 scripts/lint.sh        scripts/format.sh
 | D12 | Code discipline | house rules only (`assumed default`) |
 | D13 | README | full canonical command set (`assumed default`) |
 
-**Family layout bootstrap (lead decision: "Full family layout"):** create `$WS_ROOT` (`~/ws/`: `ws-libs/`, `ws-sandboxes/`, `ws-workspaces/`, `ws-tools/`, `ws-docs/`), the `ws-base-libs` GitHub organisation (**the workshop** — where `ws-` libs are created and modified), and the workspaces repo. Once created or modified, libs are **synced into `$WS_ROOT`** for consumption; `deps.json` is the link — nothing is ever copied into a project's tree, and the same flow covers third-party libs. Pinned refs + major tags (breaking changes) keep older projects building unchanged. Component docs land in `$WS_ROOT/ws-docs/`, tracked by reference (base §3).
+**Family layout bootstrap (lead decision: "Full family layout"):** create `$WS_ROOT` (`~/ws/`: `ws-libs/`, `ws-sandboxes/`, `ws-workspaces/`, `ws-tools/`, `ws-docs/`), the `ws-base-libs` GitHub organisation (**the workshop** — where `ws-` libs are created and modified), and the `ws-workspaces` GitHub organisation (one repo per workspace, e.g. `ws-workspaces/stm32`). Once created or modified, libs are **synced into `$WS_ROOT`** for consumption; `deps.json` is the link — nothing is ever copied into a project's tree, and the same flow covers third-party libs. Pinned refs + major tags (breaking changes) keep older projects building unchanged. Component docs land in `$WS_ROOT/ws-docs/`, tracked by reference (base §3).
 
 ## 9. Simulation Scope & Debug/Observability (embedded_system_spec §16.1, §15.1)
 

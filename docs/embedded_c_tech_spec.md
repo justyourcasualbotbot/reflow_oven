@@ -19,7 +19,7 @@ Realizes base_tech_spec.md §1. The set assembles per project in three layers �
 | 1a | base_tech_spec.md | `docs/base_tech_spec.md` | Language-agnostic shared ideas — process, principles, contracts, planning | Once, reused; mandated in every set |
 | 1b | embedded_c_tech_spec.md (this doc) | `docs/embedded_c_tech_spec.md` | Embedded C/CMake realization of the base — standards, toolchain, naming, include mechanics, build mechanics | Once, reused; in the set for every C firmware project |
 | 1c | embedded_system_spec.md | `docs/embedded_system_spec.md` | Universal embedded architecture — components, systems, communication, RTOS policy, HAL strategy, workspaces | Once, reused |
-| 1c | companions (e.g. `system_architecture_spec.md` for a host-side application, `web_ui_tech_spec.md` for a browser UI) | `docs/…` | Matched per project surface | Once, reused |
+| 1c | peer architecture specs & companions (e.g. `hardware_tech_spec.md` for custom hardware, `system_architecture_spec.md` for a host-side application, `web_ui_tech_spec.md` for a browser UI) | `docs/…` | Matched per project surface | Once, reused |
 
 A project written in several languages carries several language specs — one per language, never bundled. A multi-language project closes the language layer only when every project language has a spec.
 
@@ -37,7 +37,7 @@ This spec owns the **Embedded C/CMake mechanics** of the family — the concrete
 |---|---|
 | Language & dialect | C17, freestanding discipline, fixed-width types, forbidden constructs (§2) |
 | Toolchain | CMake + toolchain files, presets, task scripts, workspace integration, size/stack reporting (§3, §14) |
-| Naming | `ws_` symbol prefix, `ws-<name>` libs/targets, type/enum/macro naming (§4) |
+| Naming | `ws_` symbol prefix, `ws-<name>-embedded-c` libs/targets, type/enum/macro naming (§4) |
 | Include mechanics | The two authored roots, spellings, the include-rules table, internal headers (§5) |
 | Error-type form | `ws_*_error_t` structs, `WS_ERROR_TYPE`, out-param results (§6) |
 | Interface signatures | `ws_isystem_t`, `ws_app_*` — the exact C surfaces (§7, §8) |
@@ -73,13 +73,13 @@ Realizes embedded_system_spec.md §2–§3 and its deterministic-memory principl
 
 ## 3. Toolchain, Presets & Automation
 
-Realizes base §9's canonical-command rule and embedded_system_spec.md §15. This spec mandates **CMake with a toolchain file per device family** and deliberately does **not** mandate a specific compiler version, preset layout, probe tooling, or script set — those are project decisions with project-scale consequences, answered at planning time (§14) and recorded in `project_understanding.md` as the project's **canonical command set**, used verbatim by humans, agents, CI, docs, and the workspace (embedded_system_spec.md §15):
+Realizes embedded_system_spec.md §15 (canonical command set and containerized workspace). This spec mandates **CMake with a toolchain file per device family** and deliberately does **not** mandate a specific compiler version, preset layout, probe tooling, or script set — those are project decisions with project-scale consequences, answered at planning time (§14) and recorded in `project_understanding.md` as the project's **canonical command set**, used verbatim by humans, agents, CI, docs, and the workspace (embedded_system_spec.md §15):
 
 - **Compiler & toolchain files (D2)** — one pinned compiler per family and one CMake toolchain file per family under `cmake/` (`cmake/toolchain-arm-none-eabi.cmake`, …), pinning the compiler triple and the CPU/ABI flags. No flag combination may live outside the toolchain file and the presets.
-- **CMake presets (D3)** — `CMakePresets.json` with named presets: at minimum `debug` and `release`, per board where the project has several. Presets are the single vocabulary for configure/build flags.
+- **CMake presets (D3)** — `CMakePresets.json` with named presets for **both** host builds and target cross-builds: at minimum `host-debug` / `host-release` **and** `target-debug` / `target-release` (referencing `cmake/toolchain-<family>.cmake`), per board where the project has several. Presets are the single vocabulary for configure/build flags — neither `README.md`, `scripts/build.sh`, nor CI ever falls back to raw `cmake -DCMAKE_TOOLCHAIN_FILE=...` flags.
 - **Build directory layout (D4)** — one directory per preset (and board) under `build/`, so "clean a preset" is `rm -rf build/<preset>` and never deletes another preset's artifacts.
 - **Task automation scripts (D5)** — every recurring task wrapped under `scripts/`: `build.sh`, `test.sh` (host tests), `flash.sh`, `debug.sh`, `monitor.sh`, `format.sh`, `lint.sh`. Briefs, user-test checklists, and CI invoke the scripts — never raw underlying commands. Scripts run through the project's workspace container (embedded_system_spec.md §15).
-- **Size and stack reporting (D6)** — every build emits flash/RAM usage (and, where enabled, per-object stack usage) into the build directory and prints a summary. Where the project sets budgets (embedded_system_spec.md §16), the build fails on breach — that is gate 1's embedded spelling of "build passes".
+- **Size and stack reporting (D6)** — every target build emits flash/RAM usage (Berkeley `text + data` = flash; `data + bss` = RAM) and, where enabled, per-object stack usage into the build directory and prints a summary. Where the project sets budgets (embedded_system_spec.md §16), the build fails on breach — that is gate 1's embedded spelling of "build passes".
 - **Host test build (D7)** — a second CMake build compiles the systems and base libs **natively** against the fake HAL (embedded_system_spec.md §16) and runs the unit tests on the host; optional sanitizers belong to this build only. The target build and the host build share sources and differ only in toolchain file and HAL implementation.
 - **Static analysis (D8)** — `clang-tidy` and/or `cppcheck` pinned in the workspace image and invoked via `scripts/lint.sh`; warnings are gate-1 facts.
 - **Warning policy (D10)** — `-Wall -Wextra -Werror` on every target, host and target builds alike, plus `-Wconversion` where the project opts in. It is gate 1's definition of "build passes".
@@ -116,12 +116,13 @@ Realizes embedded_system_spec.md §14 and base §8 (lib naming, uniform consumpt
 | Enum type | `ws_<name>_t`, members `WS_<NAME>_<MEMBER>` | `ws_health_t`, `WS_HEALTH_DEGRADED` |
 | Macro / compile-time config | `WS_<NAME>` | `WS_CFG_UART2_BAUD`, `WS_MAX_SYSTEMS` |
 | Header guard | `WS_<PATH>_H` | `WS_WS_SENSOR_SENSOR_H`, `WS_USER_API_H` |
-| Public header | `<name>.h` under `include/ws/<name>/` | `<ws/error/error.h>`, `<ws/eventbus/eventbus.h>` |
+| Public header | `<name>.h` under `include/ws/<name>/` | `<ws/error/error.h>`, `<ws/bus/bus.h>` |
 | HAL header | `<peripheral>.h` under `include/ws/hal/<family>/` | `<ws/hal/stm32f4/gpio.h>` |
-| Base lib repo/target | `ws-<name>` (HAL: `ws-hal-<family>`) | `ws-eventbus`, `ws-hal-stm32f4` |
+| Base lib repo/target | `ws-<name>-embedded-c` (HAL: `ws-hal-<family>-embedded-c`, base §8) | `ws-error-embedded-c`, `ws-bus-embedded-c`, `ws-hal-stm32f4-embedded-c` |
 | System shared types | `<name>_types.h` | `<systems/sampling/sampling_types.h>` |
 | System behavior | `<name>_system.h` | `<systems/sampling/sampling_system.h>` |
 | Interface header | `isystem.h` | `include/system/isystem.h` |
+| Board startup contract | `board.h` (`ws_board_init`) | `include/system/board.h` (impl: `boards/<board>/board_init.c`) |
 | File-static object/function | `s_<name>` | `s_bus`, `s_sample_count` |
 | Const table / policy | `k_<name>` | `k_uart2_cfg`, `k_policy_fast` |
 | Internal headers | under `src/details/` | `src/details/systems/sampling/` |
@@ -146,6 +147,7 @@ include/
 │
 └── system/                          ★ INTERNAL — used by systems + app impl
     ├── isystem.h                   — base system interface (§7)
+    ├── board.h                     — boot-only board init contract (`ws_board_init`, §8.2)
     └── systems/                    — system public headers
         ├── sampling/
         │   ├── sampling_types.h    — shared types (other systems may include)
@@ -156,18 +158,19 @@ include/
         └── ...
 ```
 
-Physical location note: the `ws/` root is never authored under `include/`. Base libs — ours and external alike — are fetched by `deps.json` into `third_party/<name>/` (§10), and the project's include path aggregates each fetched lib's `include/` directory, so consumers include `<ws/<name>/...>` exactly as they include a third-party lib's headers. A lib under development in the workshop (`libs/base/ws-<name>/`, §11) is never on the project's include path. The fetched repos preserve the identical internal layout, so no consumer include statement ever changes across version bumps.
+Physical location note: the `ws/` root is never authored under `include/`. Base libs — ours and external alike — are pinned in `deps.json`, materialised into `$WS_ROOT/ws-libs/<name>/` by `sync` (§10), and **linked** into the build (never copied into the project's source tree — base §3). Each dependency's `include/` directory joins the consuming target's include path, so consumers include `<ws/<name>/...>` (and for HAL libs `ws-hal-<family>-embedded-c`, `<ws/hal/<family>/<periph>.h>`) identically to any third-party lib. A lib under development in the workshop (`libs/base/ws-<name>-embedded-c/`, §11) is never on the project's include path. Because materialised repos preserve the identical internal layout, no consumer include statement ever changes across version bumps.
 
 ### 5.2 Include rules
 
-Each include tree is its own root — no shared parent directory is ever on the path, so an include spelling carries no tree prefix: `include/user/` yields `<user_api.h>`, `include/system/` yields `<isystem.h>` and `<systems/<name>/...>`, and each fetched lib's `include/` yields `<ws/<name>/...>`. A spelling like `<user/...>` or `<system/...>` never appears — those would require a shared root and make the split unenforceable.
+Each include tree is its own root — no shared parent directory is ever on the path, so an include spelling carries no tree prefix: `include/user/` yields `<user_api.h>`, `include/system/` yields `<isystem.h>`, `<board.h>`, and `<systems/<name>/...>`, and each linked lib's `include/` yields `<ws/<name>/...>` (or `<ws/hal/<family>/...>` for HAL libs). A spelling like `<user/...>` or `<system/...>` never appears — those would require a shared root and make the split unenforceable.
 
 | Code location | May include from include/user/ + generated types | May include from include/system/ | May include `<ws/hal/...>` |
 |---|---|---|---|
 | app/main.c (user firmware) | YES | NO — enforced by CMake (§8.6) | NO |
-| src/app/app_api.c (app impl) | YES (it implements user_api.h) | YES | NO — the app wires systems; it does not drive hardware |
+| src/app/app_api.c (app impl) | YES (it implements user_api.h) | YES (incl. `<board.h>`) | NO — enforced by CMake (§8.6); boot-time board/clock setup lives in `boards/<board>/board_init.c` |
+| boards/<board>/board_init.c (board target `ws_board`) | NO | ONLY `<board.h>` (its own contract) | YES — boot-only clock, pin, and board bring-up called once from `ws_app_start()` |
 | src/systems/<name>/*.c (system impl) | NO | YES — base libs + other systems' `*_types.h` only | YES — through `<ws/hal/<family>/<periph>.h>` only |
-| libs/base/ws-<name>/src/*.c (base lib impl, workshop) | NO | NO — only its own `include/` and composed base libs' `ws/` headers (§11) | HAL libs only from `ws-hal-<family>`'s own sources |
+| libs/base/ws-<name>-embedded-c/src/*.c (base lib impl, workshop) | NO | NO — only its own `include/` and composed base libs' `ws/` headers (§11) | HAL libs only from `ws-hal-<family>-embedded-c`'s own sources |
 
 Good — a system consumes another system's shared types and the HAL's public header:
 
@@ -191,20 +194,34 @@ For every library (base lib or system lib), internal headers live in `src/detail
 
 ### 5.4 Why two roots instead of three
 
-The same reasoning as `cpp23_tech_spec.md` §5.4, unchanged: the two authored roots encode the only contract that matters (user code may only include `user/`), base libs are consumed exactly like third-party libs (a header path and a CMake target, nothing more), and the aggregated `ws/` root can be materialized mechanically later without changing a single include statement.
+Two authored roots encode the only boundary that must be physically enforced (user code may include only `user/`), base libs are consumed identically to third-party libs (a header path and a CMake target from `$WS_ROOT/ws-libs/`, nothing more), and the aggregated `ws/` namespace is formed by each linked lib's `include/ws/<name>/` directory without changing a single include statement.
 
 ## 6. Error Values in Embedded C
 
-Realizes base §4 (errors are values) and embedded_system_spec.md §3, §11. C has no sum types and no exceptions; the realization is a small typed struct returned **by value**, with the function's result — when there is one — in an out-parameter:
+Realizes base §4 (errors are values) and embedded_system_spec.md §3, §11 (including the three fixed severity classes). C has no sum types and no exceptions; the realization is a small typed struct returned **by value**, with the function's result — when there is one — in an out-parameter:
 
 ```c
-// include/ws/error/error.h — the ws-error base library (first lib in the bootstrap, base §8)
+// include/ws/error/error.h — the ws-error-embedded-c base library (first lib in the bootstrap, base §8)
+typedef enum {
+    WS_SEVERITY_RECOVERABLE = 0,  /* retry or fall back */
+    WS_SEVERITY_DEGRADED    = 1,  /* continue with reduced capability */
+    WS_SEVERITY_FATAL       = 2,  /* system cannot continue */
+} ws_severity_t;
+
 #define WS_ERROR_TYPE(code_enum, name)        \
     typedef struct {                          \
-        code_enum   code;                     \
-        const char *message;   /* optional: NULL when absent */ \
-        const char *source;    /* optional: NULL when absent */ \
+        code_enum     code;                   \
+        ws_severity_t severity;               \
+        const char   *message; /* optional: static string literal or NULL */ \
+        const char   *source;  /* optional: static string literal or NULL */ \
     } name
+
+#define WS_OK(err)     ((err).code == 0)
+#define WS_FAILED(err) ((err).code != 0)
+#define WS_ERR_OK(err_type) \
+    ((err_type){ .code = 0, .severity = WS_SEVERITY_RECOVERABLE, .message = NULL, .source = NULL })
+#define WS_ERR(err_type, code_val, sev, msg, src) \
+    ((err_type){ .code = (code_val), .severity = (sev), .message = (msg), .source = (src) })
 
 // per-module code enum + error value, one place, one header (rules below)
 typedef enum {
@@ -221,18 +238,21 @@ ws_sensor_error_t ws_sensor_read(ws_sensor_t *s, ws_sample_t *out);
 
 Rules:
 
-- **`WS_<NAME>_OK = 0` is the first member of every code enum**, so success is testable generically: `#define WS_OK(err) ((err).code == 0)` / `#define WS_FAILED(err) ((err).code != 0)`. A fallible function never returns `bool` and never writes an error to `errno`.
+- **Every base library and every system uses `WS_ERROR_TYPE` from `<ws/error/error.h>` — never a bare enum typedef.** Defining `typedef ws_foo_err_t ws_foo_error_t;` breaks `WS_OK(err)`/`WS_FAILED(err)` and drops `severity`, `message`, and `source`; it is a defect. (`ws-error-embedded-c` is header-minimal and zero-dependency so `ws-bus-embedded-c`, `ws-hal-*`, and all systems can compose it from day one.)
+- **`WS_<NAME>_OK = 0` is the first member of every code enum**, so success is testable generically via `WS_OK(err)` / `WS_FAILED(err)` (for success values, `severity` is ignored — conventionally `WS_SEVERITY_RECOVERABLE`, `message = NULL`, `source = NULL`). A fallible function never returns `bool` and never writes an error to `errno`.
 - **The result is an out-parameter.** One value + one error ⇒ `error f(T *out)`. Two values + one error ⇒ two out-params. Infallible functions return their value directly and have no error machinery.
-- **`message` and `source` point at static storage** — string literals in flash, never heap, never a stack buffer. `NULL` means absent. This is what makes the base's traceability rule (code + optional message + source) affordable on a microcontroller.
-- **Code enums and error values live in one header** — the owning system's `<name>_types.h`, or the owning base lib's error header (`<ws/config/config_error.h>`). Consumers alias, never redefine (base §6's placement rule).
+- **`message` and `source` point at static storage** — string literals in flash, never heap, never a stack buffer. `NULL` means absent. This is what makes the base's traceability rule (code + severity + optional message + source) affordable on a microcontroller.
+- **Code enums and error values live in one header** — the owning system's `<name>_types.h`, or the owning base lib's public header (`<ws/bus/bus.h>`, `<ws/hal/<family>/<periph>.h>`). Consumers alias, never redefine (base §6's placement rule).
 - **The full catalog** — every code, its meaning, its typical recovery — lives in `project_understanding.md`; adding a code updates both places in the same change (embedded_system_spec.md §11).
 
 > **Good** — the error pinpoints the failure; the caller decides:
 > ```c
 > ws_sensor_error_t err = ws_sensor_read(&s, &sample);
 > if (WS_FAILED(err)) {
->     ws_log_error(&err);                                  // code + message + source, all static
->     bus_publish(SampleFailed{ .error = err, .correlation_id = id });
+>     ws_log_error(err.code, err.severity, err.message, err.source);  // all static
+>     const ws_msg_header_t hdr = { .type = "sample.failed", .source = "sampling", .correlation_id = id };
+>     const ws_sample_failed_t payload = { .error = err };
+>     (void)ws_bus_publish(&bus, &hdr, &payload);
 >     return err;
 > }
 > ```
@@ -364,7 +384,7 @@ void ws_app_panic(const char *reason);
 
 Implements the public contract. Compiled into the image but invisible to user code; it does the wiring once at boot, then orchestrates only through the bus:
 
-- boot: clock/board setup via the HAL → create the bus → initialize systems in declared order with their config paths and override sections (an essential rejection aborts boot) → start systems → send initial commands. Then: bus only.
+- boot: clock/board setup via `ws_board_error_t ws_board_init(void)` (declared in `include/system/board.h`, implemented in `boards/<board>/board_init.c` as its own CMake target `ws_board` with `PRIVATE` HAL include paths so `app_api.c` stays physically HAL-free per §5.2) → create the bus → initialize systems in declared order with their config paths and override sections (an essential rejection aborts boot) → start systems → send initial commands. Then: bus only.
 - shutdown: drain, `stop()` each system in reverse initialization order (base §4's lifecycle exception; there is no Stop command), then reset or sleep.
 - `ws_app_status()`: aggregates health events into the generic summary — never reaches into systems.
 - `ws_app_step()`: one superloop turn — dispatch queued messages in planned order, then idle.
@@ -394,8 +414,8 @@ That is the entire user-facing application. Adding a system never changes this f
 | Artifact | Owned by | Includes | Purpose |
 |---|---|---|---|
 | include/user/user_api.h | The architecture (the contract) | freestanding std + `<ws/error/error.h>` + generated `user_types.h` | The user-facing API. Stable across refactors. |
-| generated `user_types.h` | The build (from systems' `*_types.h`) | std + `<ws/error/error.h>` only (enforced) | Re-exports system types without exposing `include/system/`. |
-| src/app/app_api.c | The architecture team (internal) | user_api.h + system behavior headers + base lib headers | Implements the API; refactors freely. |
+| generated `user_types.h` | The build (from systems' `*_types.h`) | freestanding std + `<ws/error/error.h>` + `<ws/time/time.h>` only (enforced) | Re-exports system types without exposing `include/system/`. |
+| src/app/app_api.c | The architecture team (internal) | user_api.h + board.h + system behavior headers + non-HAL base lib headers | Implements the API; refactors freely. |
 | app/main.c | The user | only user_api.h | The user's entry point. |
 
 Good — adding a system is contained: add its `*_types.h` to the generation list (§8.5), add its wiring to `app_api.c`, done. Bad — adding a system means editing `main.c`.
@@ -426,28 +446,42 @@ add_custom_target(user_types DEPENDS ${WS_USER_TYPES_OUT})
 add_dependencies(app user_types)
 ```
 
-The assembly script emits a banner ("generated — do not edit") and preserves each header's **named `#ifndef` guard** exactly (§2) — the generated copy must coexist with the original in one translation unit; the step fails loudly on a listed header that lacks one. Rules for type headers (the step fails loudly when violated): self-contained (stdlib + `<ws/error/error.h>` and nothing else), types and `#define`/`static inline` helpers only — no objects, no external-linkage functions; if the owning system's payloads cross a link (§9) they must be wire-ready.
+The assembly script emits a banner ("generated — do not edit") and preserves each header's **named `#ifndef` guard** exactly (§2) — the generated copy must coexist with the original in one translation unit; the step fails loudly on a listed header that lacks one. Rules for type headers (the step fails loudly when violated): self-contained (freestanding stdlib + `<ws/error/error.h>` + `<ws/time/time.h>` and nothing else), types and `#define`/`static inline` helpers only — no objects, no external-linkage functions; if the owning system's payloads cross a link (§9) they must be wire-ready.
 
 ### 8.6 Enforcement
 
-Realizes base §6 (enforced by construction) and embedded_system_spec.md §2. The `app` target's include path contains exactly three roots: `include/user/`, `<build>/generated/include/user/`, and `ws-error`'s include. It does not contain `include/system/`, any other system root, or any HAL root. Any attempt to `#include <systems/...>` or `<ws/hal/...>` from `app/main.c` fails at compile time with "header not found".
+Realizes base §6 (enforced by construction) and embedded_system_spec.md §2. The `app` target's include path contains exactly four roots: `include/user/`, `<build>/generated/include/user/`, `ws-error-embedded-c`'s include, and (when used in shared types) `ws-time`'s include. It does not contain `include/system/`, any other system root, or any HAL root. Any attempt to `#include <systems/...>` or `<ws/hal/...>` from `app/main.c` fails at compile time with "header not found". Similarly, `boards/<board>/board_init.c` compiles in its own static library target (`ws_board`) whose HAL include paths are `PRIVATE`, so `src/app/app_api.c` links `ws_board` and includes `<board.h>` while remaining physically unable to include `<ws/hal/...>`.
 
 **Fallback (no codegen)** — acceptable for small projects (§14, D11): `user_api.h` includes the type headers directly and `include/system/` is exposed to the app target — with the explicit understanding that the guarantee becomes convention, not compile error. The generated approach is the default.
 
 ## 9. Wire Types & Message Payloads in C
 
-Realizes base §5 (serialization by shape) and embedded_system_spec.md §5. Payload structs are the shared types of §8.5; whether they must be wire-ready follows from the owning system's execution stage, declared at planning time:
+Realizes base §5 (serialization by stage) and embedded_system_spec.md §5. Payload structs are the shared types of §8.5; whether they must be wire-ready follows from the owning system's execution stage, declared at planning time:
 
 - **Stages 1–2 (in-image):** plain structs; fixed-width fields anyway; pointers allowed only to static storage.
 - **Stages 3–4 (cross-core/cross-link):** value fields only — fixed-width integers, fixed-size arrays, explicit lengths. No pointers, no bitfields on wire-facing structs, no implicit padding assumptions.
 
 Wire rules:
 
-- **Explicit encode/decode, never struct punning.** A payload crosses a link through `ws_<name>_encode()` / `ws_<name>_decode()` functions over byte buffers — never `memcpy` of a struct with padding onto a wire. Endianness and field order are fixed by the encode functions (little-endian default).
-- **Message headers** carry the universal fields: `type`, `source`, `timestamp` (`ws_time_t` = `uint64_t` microseconds since boot), `correlation_id` (`uint32_t`), and the `expects_response` flag. `type` follows the static-storage rule — a `const char *` naming a message type in static storage; projects with cycle budgets may intern types to numeric ids in a generated registry, recorded in the understanding.
+- **Explicit encode/decode, never struct punning.** A payload crosses a link through `ws_<name>_encode()` / `ws_<name>_decode()` functions over byte buffers — never `memcpy` of a struct with padding onto a wire. Endianness and field order are fixed by the encode functions (little-endian default). Codec function prototypes live in the owning system's behavior header (`<name>_system.h`) or a dedicated codec header — never inside `*_types.h` (which stays free of external-linkage functions per §8.5).
+- **Message headers** carry the universal fields: `type`, `source`, `timestamp` (`ws_time_t` = `uint64_t` microseconds since boot, defined in `<ws/time/time.h>`), `correlation_id` (`uint32_t`), and the `expects_response` flag. Any injected timebase callback across base libraries (e.g. `ws-bus-embedded-c`'s `now_us`) uses the same `ws_time_t (*now_us)(void)` (`uint64_t`) signature so time sources compose directly without 32-bit wrap. `type` follows the static-storage rule — a `const char *` naming a message type in static storage; projects with cycle budgets may intern types to numeric ids in a generated registry, recorded in the understanding.
 
 ```c
-// include/system/systems/sampling/sampling_types.h — wire-ready payload
+// include/system/systems/sampling/sampling_types.h — wire-ready payload (types only, §8.5)
+#ifndef WS_SAMPLING_TYPES_H
+#define WS_SAMPLING_TYPES_H
+
+#include <stdint.h>
+#include <ws/error/error.h>
+#include <ws/time/time.h>
+
+typedef enum {
+    WS_CODEC_OK = 0,
+    WS_CODEC_BUFFER_TOO_SMALL,
+    WS_CODEC_MALFORMED,
+} ws_codec_err_t;
+WS_ERROR_TYPE(ws_codec_err_t, ws_codec_error_t);
+
 typedef struct {
     uint32_t  sensor_id;
     int32_t   milli_c;         /* 21.5 °C → 21500 */
@@ -455,7 +489,10 @@ typedef struct {
     uint32_t  correlation_id;
 } ws_sample_t;
 
-size_t ws_sample_encode(const ws_sample_t *s, uint8_t *buf, size_t cap);
+#endif /* WS_SAMPLING_TYPES_H */
+
+// include/system/systems/sampling/sampling_system.h — codec functions (behavior/codec surface)
+ws_codec_error_t ws_sample_encode(const ws_sample_t *s, uint8_t *buf, size_t cap, size_t *out_len);
 ws_codec_error_t ws_sample_decode(const uint8_t *buf, size_t len, ws_sample_t *out);
 ```
 
@@ -465,13 +502,53 @@ ws_codec_error_t ws_sample_decode(const uint8_t *buf, size_t len, ws_sample_t *o
 
 Realizes base §8 (manifest discipline) and embedded_system_spec.md §14. `deps.json` is the root-level build manifest; CMake reads it at configure time; agents read it before adding any dependency. Build-time only — no runtime counterpart.
 
-### 10.1 The schema — owned by the architecture layer
+### 10.1 The manifest shape & validation (self-contained)
 
-The manifest's shape and discipline are the family's shared contract: `base_tech_spec.md` §8 fixes the discipline (one strict manifest, pinned refs, anything not in it does not exist), and the canonical file shape, field reference, entry types, strict-JSON validation against `schemas/deps.schema.json`, workshop rule, and pin policy are described once at `system_architecture_spec.md` §13.1 — firmware uses that `deps.json` shape unchanged, with the embedded entries `embedded_system_spec.md` §14 covers. None of it is repeated here. Firmware entries look like any other project's: FreeRTOS-Kernel, LVGL, FatFS, and `ws-hal-*` libs are `git` entries with pinned tags; **CMSIS device headers and startup material are manifest entries too** (a pinned ref to the vendor's CMSIS repository or our mirror) — dependency material, never a source drop into the tree.
+Realizes `base_tech_spec.md` §3 and §8. `deps.json` is strict JSON (no comments), validated at configure time against `schemas/deps.schema.json`; any invalid or unknown field fails fast naming the offending field path.
 
-### 10.2 How CMake uses it
+```json
+{
+  "third_party": {
+    "dir": "$WS_ROOT/ws-libs",
+    "search_paths": [],
+    "external_libs": {
+      "ws-error-embedded-c":       { "type": "git", "url": "https://github.com/ws-base-libs/ws-error-embedded-c",       "ref": "v0.1.0" },
+      "ws-bus-embedded-c":         { "type": "git", "url": "https://github.com/ws-base-libs/ws-bus-embedded-c",         "ref": "v0.1.0" },
+      "ws-hal-stm32f4-embedded-c": { "type": "git", "url": "https://github.com/ws-base-libs/ws-hal-stm32f4-embedded-c", "ref": "v0.1.0" },
+      "CMSIS_6":                   { "type": "git", "url": "https://github.com/ARM-software/CMSIS_6",                   "ref": "v6.4.0" },
+      "cmsis_device_f4":           { "type": "git", "url": "https://github.com/STMicroelectronics/cmsis_device_f4",     "ref": "v2.6.10" }
+    },
+    "downloaded_libs": {
+      "FreeRTOS-Kernel": { "type": "fetchcontent", "url": "https://github.com/FreeRTOS/FreeRTOS-Kernel", "tag": "V11.1.0" },
+      "lvgl":            { "type": "fetchcontent", "url": "https://github.com/lvgl/lvgl",                "tag": "v9.2.2" }
+    },
+    "system_packages": {}
+  }
+}
+```
 
-`cmake/Dependencies.cmake` reads `deps.json` at configure time and obtains each entry per its type (`submodule` → `add_subdirectory` at its path; `git`/`fetchcontent` → `FetchContent_Declare` + `FetchContent_MakeAvailable` at the pinned ref; `system_packages` → `find_package` with fallback). The fetched lib's `include/` directory joins the consuming target's include path per §5.2, and its build target is linked by name (§11). `search_paths` join `CMAKE_PREFIX_PATH`.
+| Field | Values / type | Meaning |
+|---|---|---|
+| `third_party` (top-level key) | object | Historical manifest root key; does **not** imply an in-tree `third_party/` directory |
+| `third_party.dir` | path / `$WS_ROOT/ws-libs` | Logical cache location where synced deps live (resolved against `$WS_ROOT` when set; never copied into the project source tree) |
+| `search_paths` | path[] | Appended verbatim to `CMAKE_PREFIX_PATH` so system-installed packages can be found (the sole place build-host absolute paths are permitted, §12) |
+| `external_libs` / `downloaded_libs` | map of entry | `type` ∈ `git \| fetchcontent`; requires `url` and **exactly one** of `ref` or `tag` (pinned tag, commit SHA, or recorded extension branch). Git submodules are disallowed because they check dependencies out inside the project source tree, contradicting `base_tech_spec.md` §3 |
+| `system_packages` | map of entry | `package` (for `find_package`), optional `version` and `components`, optional `fallback` (`type`: `git\|fetchcontent`, `url`, and one of `ref`/`tag`) |
+
+**Silicon support material** (CMSIS core + device headers and startup files) and **all middleware** (FreeRTOS-Kernel, LVGL, FatFS, Unity) are manifest entries like any other dependency — never ad-hoc source drops into the repository.
+
+**Workshop & pin rules (base §8):** `deps.json` lists only consumed, promoted dependencies — a lib under development in `libs/base/` never appears here (no `type: local`, no workshop include override). Pins change only via dedicated manifest commits; branch refs are allowed only for recorded extension branches awaiting upstream PR.
+
+### 10.2 How CMake and `$WS_ROOT` consume it
+
+Realizes base §3 (link from `$WS_ROOT`, never copy into the project source tree). `sync` (`$WS_ROOT/ws-tools/`) materialises every pinned `git` / `fetchcontent` entry from `deps.json` into `$WS_ROOT/ws-libs/<name>/`. At configure time, `cmake/Dependencies.cmake`:
+
+1. Validates `deps.json` against `schemas/deps.schema.json` (fails fast naming the offending field).
+2. Appends each `search_paths` entry verbatim to `CMAKE_PREFIX_PATH`.
+3. Resolves each entry without copying into the project source tree:
+   - `git` / `fetchcontent` → when `$WS_ROOT` is set (normal local/container path): if `$WS_ROOT/ws-libs/<name>` exists, **links** it directly (via `FETCHCONTENT_SOURCE_DIR_<UPPER>` or `add_subdirectory` with binary dir under `${CMAKE_BINARY_DIR}/_deps/<name>`) and verifies its checked-out commit matches the manifest pin; if `$WS_ROOT/ws-libs/<name>` is missing (not yet synced), configure **fails loudly** instructing the user to run `sync`. When `$WS_ROOT` is unset (e.g. a clean CI runner), fetches into `${CMAKE_BINARY_DIR}/_deps/<name>` (disposable build dir — never the project source tree).
+   - `system_packages` → runs `find_package`; on failure, resolves its pinned `fallback` via the same `$WS_ROOT`/build-dir rule.
+4. Exposes each dependency's `include/` directory and CMake target to consuming targets per §5.2.
 
 ### 10.3 How agents use it
 
@@ -483,30 +560,31 @@ Read `deps.json` first. If the lib is listed, use the existing entry and its tar
 
 Realizes base §8 (workshop → publish → consume) and embedded_system_spec.md §14. Each base library has the three-stage lifecycle — **creation in the workshop → promotion at first use → consumption as a third-party lib** — and the permanent convention below.
 
-**Creation — the workshop.** A new base lib is developed under `libs/base/ws-<name>/`:
+**Creation — the workshop.** A new base lib is developed under `libs/base/ws-<name>-embedded-c/`:
 
 ```text
-libs/base/ws-<name>/                    ← workshop copy — never consumed by the project
+libs/base/ws-<name>-embedded-c/         ← workshop copy — never consumed by the project
 ├── include/ws/<name>/                  ← public headers — THIS PATH IS PERMANENT
 │   └── <name>.h
 ├── src/                                ← implementation
 ├── src/details/                        ← internal headers
 ├── tests/                              ← standalone (host build), zero project deps
-├── CMakeLists.txt                      ← builds the lib standalone
+├── examples/                           ← minimal runnable example(s) — promotion gate
+├── CMakeLists.txt                      ← builds target ws-<name>-embedded-c standalone
 └── README.md                           ← purpose, quick start, API reference, config reference,
                                            examples/, quirks — docs are a promotion gate (§11.1)
 ```
 
-`libs/base/` is a workshop, not an include path: the project's build never consumes it, and it never appears in `deps.json` (base §8).
+`libs/base/` is a workshop, not an include path: the project's build never consumes it, and it never appears in `deps.json` (base §8). A standalone workshop lib's `CMakeLists.txt` never reaches out into a parent project's directory tree (`../../../...`); external headers such as CMSIS are supplied via CMake variables or `$WS_ROOT/ws-libs/`.
 
-**Promotion — at first use.** Push to `ws-base-libs` as `ws-base-libs/ws-<name>`, tag, add the `deps.json` entry, fetch into `third_party/`, remove the workshop copy. **Modification** — stage a clone in the workshop, branch, test standalone, then upstream (PR, preferred) or branch-ref via `deps.json` with intent to upstream (base §8).
+**Promotion — at first use.** Push to `ws-base-libs` as `ws-base-libs/ws-<name>-embedded-c`, tag, add the `deps.json` entry, run `sync` to materialise into `$WS_ROOT/ws-libs/`, remove the workshop copy. **Modification** — stage a clone in the workshop, branch, test standalone, then upstream (PR, preferred) or branch-ref via `deps.json` with intent to upstream (base §8).
 
-### 11.1 HAL libraries — `ws-hal-<family>`
+### 11.1 HAL libraries — `ws-hal-<family>-embedded-c`
 
 Realizes embedded_system_spec.md §14. A HAL lib is a base lib with one extra dimension — the device family — and a multi-header public surface:
 
 ```text
-libs/base/ws-hal-stm32f4/               ← workshop copy
+libs/base/ws-hal-stm32f4-embedded-c/    ← workshop copy
 ├── include/ws/hal/stm32f4/             ← PUBLIC — THIS PATH IS PERMANENT
 │   ├── rcc.h                           ← clocks (dependency of most peripherals)
 │   ├── gpio.h                          ← pins (dependency of most peripherals)
@@ -519,7 +597,8 @@ libs/base/ws-hal-stm32f4/               ← workshop copy
 ├── src/details/
 ├── fake/                               ← host-side fake of the same headers (host-test build §3 D7; the fake seam of embedded_system_spec.md §16)
 ├── tests/                              ← standalone: on-target smoke + host fake tests
-├── CMakeLists.txt                      ← target ws-hal-stm32f4
+├── examples/                           ← one minimal example per peripheral — promotion gate
+├── CMakeLists.txt                      ← target ws-hal-stm32f4-embedded-c
 └── README.md                           ← quick start, full config reference, per-header API,
                                            examples/ (one per peripheral), quirks/errata
 ```
@@ -527,16 +606,17 @@ libs/base/ws-hal-stm32f4/               ← workshop copy
 The mechanics that make it simple to use (embedded_system_spec.md §14):
 
 - **Per-peripheral headers** — a project includes only what its board uses: `#include <ws/hal/stm32f4/i2c.h>`.
-- **Dependency includes are the header's business** — `i2c.h` includes `rcc.h` and `gpio.h` (and configures clocks and pins from the board/config tables) because using I2C requires them. The user never sets up prerequisites.
-- **Config → init → interface** — the user configures the peripheral (a config file or macro definition list, `embedded_system_spec.md` §8), calls `ws_<periph>_init(&handle, &k_cfg)`, and calls the interface (`ws_i2c_read`, `ws_uart_send`, `ws_gpio_write`, `ws_<periph>_enable/disable`). Target frequencies and pin assignments are config inputs; divider and mux registers are derived inside the lib.
-- **The `fake/` mirror** implements the same headers on the host — simulated peripherals, steerable time — which is what makes systems unit-testable without hardware (embedded_system_spec.md §16).
+- **Dependency includes are the header's business** — `i2c.h` includes `rcc.h` and `gpio.h` (and enables clocks through `rcc.h` and pins through `gpio.h` — never duplicating `RCC->*ENR` pokes across peripheral files) because using I2C requires them. The user never sets up prerequisites.
+- **Config → init → interface** — the user configures the peripheral (a config file or macro definition list, `embedded_system_spec.md` §8), calls `ws_<periph>_init(&handle, &k_cfg)`, and calls the interface (`ws_i2c_read`, `ws_uart_send`, `ws_gpio_write`, `ws_<periph>_enable/disable`). Multi-instance peripherals (UART, SPI, I2C, Timer) always take an explicit instance handle (`ws_<periph>_t *`) rather than hardcoding a single hardware instance. Target frequencies and pin assignments are config inputs; clock trees, PLL/wait-state setup, dividers, and pin mux registers are derived inside the lib.
+- **Bounded waits & typed errors** — every hardware status poll carries an explicit timeout (never an unbounded `while (!ready) {}`) and returns a `WS_ERROR_TYPE` value (§6) on failure or timeout.
+- **The `fake/` mirror** implements the same headers on the host — simulated peripherals, steerable time — which is what makes systems unit-testable without hardware (embedded_system_spec.md §16). Test-only fake seams are kept out of target builds (either in dedicated fake headers or behind an explicit host-fake guard).
 
-A lib-creating task must get exactly two facts right, because consumers rely on them: the public header path and prefix match the layout above, and the CMake target is `ws-<name>` / `ws-hal-<family>`, linkable when fetched via `deps.json`. These facts are inlined into every creating task's brief.
+A lib-creating task must get exactly two facts right, because consumers rely on them: the public header path and prefix match the layout above, and the CMake target is `ws-<name>-embedded-c` / `ws-hal-<family>-embedded-c`, linkable when resolved via `deps.json` from `$WS_ROOT/ws-libs/`. These facts are inlined into every creating task's brief.
 
-> **Good** — consume the promoted copy like any third-party lib. **Bad** — reach into the workshop mid-development:
+> **Good** — consume the promoted copy via `deps.json` (`$WS_ROOT/ws-libs/`). **Bad** — reach into the workshop mid-development:
 > ```c
-> #include <ws/hal/stm32f4/gpio.h>                                   // Good: fetched into third_party/
-> #include "../../../libs/base/ws-hal-stm32f4/include/ws/hal/stm32f4/gpio.h"  // Bad: no pin, no gate
+> #include <ws/hal/stm32f4/gpio.h>                                              // Good: linked via deps.json
+> #include "../../../libs/base/ws-hal-stm32f4-embedded-c/include/ws/hal/stm32f4/gpio.h"  // Bad: no pin, no gate
 > ```
 
 ## 12. Project Layout in Embedded C
@@ -546,16 +626,17 @@ Realizes base §3 and embedded_system_spec.md §15. The concrete entries this la
 ```
 <project-root>/
 ├── docs/
-│   ├── datasheets/                  # component datasheets + MCU reference manual (embedded_system_spec.md §4)
-│   ├── base_tech_spec.md            # 1a
+│   ├── base_tech_spec.md            # 1a (component datasheets live in $WS_ROOT/ws-docs/, tracked by reference)
 │   ├── embedded_c_tech_spec.md      # 1b — this document
 │   ├── embedded_system_spec.md      # 1c
+│   ├── hardware_tech_spec.md        # 1c — when custom hardware is present
 │   ├── project_understanding.md
 │   ├── project_plan.md
 │   ├── testing_spec.md
 │   ├── git_workflow.md
 │   ├── agent_workflow.md            # when agents are used
 │   └── worklog.md
+├── hardware/                        # hardware design artifacts + hardware/wiring/pin_map.md (embedded_system_spec §4)
 ├── app/                             # user-written entry point (§8.3)
 ├── include/
 │   ├── user/
@@ -566,36 +647,39 @@ Realizes base §3 and embedded_system_spec.md §15. The concrete entries this la
 │   └── details/                     # internal headers (§5.3)
 ├── config/
 │   └── firmware/                    # Tier-1 config: macro lists / const-struct config files (§8)
-├── boards/                          # per-board: linker script, memory map, pin map, flash config
+├── boards/                          # per-board: linker script, memory map, board_init.c, flash config
 │   └── <board>/
-├── cmake/                           # toolchain files (§3), generate_user_types.cmake (§8.5)
-├── libs/                            # the workshop (§11)
-├── third_party/                     # fetched deps (§10) — incl. CMSIS material
+├── cmake/                           # toolchain files (§3), Dependencies.cmake (§10), generate_user_types.cmake (§8.5)
+├── schemas/
+│   └── deps.schema.json             # strict JSON schema for deps.json (§10.1)
+├── scripts/                         # canonical task scripts (§3 D5)
+├── libs/                            # the workshop (§11) — never consumed by the project build
 ├── tests/                           # host tests (fake HAL) + on-target tests
 ├── tmp/
 │   ├── handoff/                     # execution-time handoff files (base §9)
 │   └── scratchpad/                  # planning scratchpads (base §2)
-├── deps.json
+├── deps.json                        # links deps from $WS_ROOT/ws-libs/ (§10) — never copied into repo tree
 ├── CMakeLists.txt
+├── CMakePresets.json
 └── README.md
 ```
 
-**Absolute paths are forbidden in the spec, in the plan, and in any brief** (base §3) — every path is project-root-relative; the sole exception is `search_paths` in `deps.json`, which name build-host locations. `tmp/` and `build/` are gitignored (base §10). The remaining occupants and their lifetimes are base §9's and `embedded_system_spec.md` §15's; this spec fixes only the entries named above.
+**Absolute paths are forbidden in the spec, in the plan, and in any brief** (base §3) — every path is project-root-relative (or `$WS_ROOT`-relative); the sole exception is `search_paths` in `deps.json`, which name build-host locations. `tmp/` and `build/` are gitignored (disposable local artifacts, never committed). Dependencies are never copied into the repository tree (`$WS_ROOT/ws-libs/` holds synced checkouts; CI fallbacks live inside `build/_deps/`). Scratchpad/handoff lifetimes follow base §2 and §9, and workspace mechanics follow `embedded_system_spec.md` §15; this spec fixes only the entries named above.
 
-## 13. Worked Example — Stage 2.1 ws-hal-stm32f4 (GPIO)
+## 13. Worked Example — Stage 2.1 ws-hal-stm32f4-embedded-c (GPIO)
 
 Brief structure is fixed by base §9; this example shows it filled in with Embedded C mechanics. Section numbers inside the example are `embedded_system_spec.md`'s and `base_tech_spec.md`'s.
 
-**Stage brief 2.1 — ws-hal-stm32f4 GPIO foundation**
+**Stage brief 2.1 — ws-hal-stm32f4-embedded-c GPIO foundation**
 
 | Field | Value |
 |---|---|
 | Stage ID | 2.1 |
 | Goal | Create the GPIO foundation of the STM32F4 HAL base lib — the peripheral header every other peripheral will depend on. |
-| Delivers | `libs/base/ws-hal-stm32f4/` (workshop copy during the stage: `include/ws/hal/stm32f4/gpio.h`, `src/gpio.c`, `fake/`, `tests/gpio_test.c`, `CMakeLists.txt` building target `ws-hal-stm32f4` standalone), then on promotion: org repo `ws-hal-stm32f4` tagged `v0.1.0`, a `deps.json` entry, `third_party/ws-hal-stm32f4/` fetched, workshop copy removed. |
+| Delivers | `libs/base/ws-hal-stm32f4-embedded-c/` (workshop copy during the stage: `include/ws/hal/stm32f4/gpio.h`, `src/gpio.c`, `fake/`, `tests/gpio_test.c`, `examples/`, `CMakeLists.txt` building target `ws-hal-stm32f4-embedded-c` standalone), then on promotion: org repo `ws-hal-stm32f4-embedded-c` tagged `v0.1.0`, a `deps.json` entry, synced into `$WS_ROOT/ws-libs/ws-hal-stm32f4-embedded-c/`, workshop copy removed. |
 | Depends on | Stage 1.4 (scaffold closed: repo, CMake + toolchain file, `deps.json`, directory skeleton). |
-| Stage context | Prefix `ws_`; public header `<ws/hal/stm32f4/gpio.h>`; target `ws-hal-stm32f4`; guards `WS_WS_HAL_STM32F4_GPIO_H`. GPIO is the first peripheral: it owns pin configuration (mode, pull, speed, alternate function) derived from config tables — users state pins and modes, never registers. Clock enable for GPIO ports is this lib's own `rcc.h` dependency (Task 2.1.2); until `rcc.h` exists, `gpio.c` may contain one clearly-marked internal clock-enable helper that Task 2.1.2 replaces — never register access outside `src/`. Errors are values (`ws_gpio_error_t`, static strings). All paths project-root-relative. `libs/base/` is a workshop: standalone build and tests only; Task 2.1.5 promotes the lib at stage close, after which it is consumed via `deps.json` exactly like a third-party lib. |
-| Stage gate | 1. Standalone build with the pinned toolchain, `-Wall -Wextra -Werror`, size report clean. 2. `tests/gpio_test.c` passes on the host against `fake/` (init from config, write/read, invalid-pin rejection). 3. On-target smoke (where a board is attached) toggles a pin observed on a scope/logic analyzer. 4. After promotion (2.1.5): a stub consumer test builds and passes against the fetched copy. 5. User test: user runs `scripts/test.sh debug` and the on-target smoke on hardware and confirms. |
+| Stage context | Prefix `ws_`; public header `<ws/hal/stm32f4/gpio.h>`; target `ws-hal-stm32f4-embedded-c`; guards `WS_WS_HAL_STM32F4_GPIO_H`. GPIO is the first peripheral: it owns pin configuration (mode, pull, speed, alternate function) derived from config tables — users state pins and modes, never registers. Clock enable for GPIO ports is this lib's own `rcc.h` dependency (Task 2.1.2); until `rcc.h` exists, `gpio.c` may contain one clearly-marked internal clock-enable helper that Task 2.1.2 replaces — never register access outside `src/`. Errors are `WS_ERROR_TYPE` values (`ws_gpio_error_t`, static strings, severity). All paths project-root-relative. `libs/base/` is a workshop: standalone build and tests only; Task 2.1.5 promotes the lib at stage close, after which it is consumed via `deps.json` (linked from `$WS_ROOT/ws-libs/`) identically to any third-party lib. |
+| Stage gate | 1. Standalone build with the pinned toolchain, `-Wall -Wextra -Werror`, size report clean. 2. `tests/gpio_test.c` passes on the host against `fake/` (init from config, write/read, invalid-pin rejection). 3. On-target smoke (where a board is attached) toggles a pin observed on a scope/logic analyzer. 4. After promotion (2.1.5): a stub consumer test builds and passes against the synced `$WS_ROOT/ws-libs/` copy. 5. User test: user runs `scripts/test.sh` and the on-target smoke on hardware and confirms. |
 
 **Task 2.1.1 — GPIO header + implementation + fake + tests** (extract, abridged)
 
@@ -605,15 +689,15 @@ Brief structure is fixed by base §9; this example shows it filled in with Embed
 | Goal | Implement pin configuration and digital I/O for STM32F4 GPIO behind `<ws/hal/stm32f4/gpio.h>`. |
 | Context | Task-specific slice (the stage brief carries the rest): types `ws_gpio_t` (port + pin handle), `ws_gpio_cfg_t` const config struct (`.mode`, `.pull`, `.speed`, `.af` — designated initializers), config tables named `k_<periph>_cfg`. Functions: `ws_gpio_error_t ws_gpio_init(ws_gpio_t *, const ws_gpio_cfg_t *)`, `ws_gpio_write`, `ws_gpio_read`, `ws_gpio_toggle`. Errors: `ws_gpio_err_t` with `WS_GPIO_OK = 0`, `WS_GPIO_BAD_PIN`, `WS_GPIO_BAD_CONFIG`; `WS_ERROR_TYPE` value `ws_gpio_error_t`; messages/sources are string literals. The `fake/` mirror implements the same header for host builds. |
 | Inputs | Stage 1.4 closed (scaffold exists). |
-| Outputs | `libs/base/ws-hal-stm32f4/include/ws/hal/stm32f4/gpio.h`, `libs/base/ws-hal-stm32f4/src/gpio.c`, `libs/base/ws-hal-stm32f4/fake/gpio_fake.c`, `libs/base/ws-hal-stm32f4/tests/gpio_test.c`, `libs/base/ws-hal-stm32f4/CMakeLists.txt`, `libs/base/ws-hal-stm32f4/README.md`. |
-| Files touched | The six files above (create). |
-| Steps | 1. Create the §11.1 HAL layout under `libs/base/ws-hal-stm32f4/`. 2. Define the public header with `ws_gpio_t`, `ws_gpio_cfg_t`, the four functions, and the error enum + value type; named guard; doc comments on every public symbol. 3. Implement `src/gpio.c` against CMSIS register definitions (consumed as manifest material per §10.1) — registers are touched only here. 4. Implement `fake/gpio_fake.c` with the same API plus test seams (pin-state table, injected read values). 5. Write `tests/gpio_test.c` exercising init-from-config, write/read/toggle on the fake, and `WS_GPIO_BAD_PIN` rejection. 6. Write the README skeleton: quick start, config reference fields, one example, quirks section. |
+| Outputs | `libs/base/ws-hal-stm32f4-embedded-c/include/ws/hal/stm32f4/gpio.h`, `libs/base/ws-hal-stm32f4-embedded-c/src/gpio.c`, `libs/base/ws-hal-stm32f4-embedded-c/fake/gpio_fake.c`, `libs/base/ws-hal-stm32f4-embedded-c/tests/gpio_test.c`, `libs/base/ws-hal-stm32f4-embedded-c/examples/gpio_blink.c`, `libs/base/ws-hal-stm32f4-embedded-c/CMakeLists.txt`, `libs/base/ws-hal-stm32f4-embedded-c/README.md`. |
+| Files touched | The seven files above (create). |
+| Steps | 1. Create the §11.1 HAL layout under `libs/base/ws-hal-stm32f4-embedded-c/`. 2. Define the public header with `ws_gpio_t`, `ws_gpio_cfg_t`, the four functions, and the error enum + `WS_ERROR_TYPE` value; named guard; doc comments on every public symbol. 3. Implement `src/gpio.c` against CMSIS register definitions (consumed as manifest material per §10.1) — registers are touched only here. 4. Implement `fake/gpio_fake.c` with the same API plus test seams (pin-state table, injected read values). 5. Write `tests/gpio_test.c` exercising init-from-config, write/read/toggle on the fake, and `WS_GPIO_BAD_PIN` rejection. 6. Write the README skeleton and `examples/gpio_blink.c`: quick start, config reference fields, one example, quirks section. |
 | Tests | `gpio_test.c` passes on the host build; standalone target build passes with size report; no warning under the stage's warning policy. |
 | Refs | embedded_system_spec.md §14; base §8; §5, §6, §11 of this spec. |
 | Depends on | 1.4.2 (scaffold complete). |
 | Handoff note | Task 2.1.2 adds `rcc.h` and replaces the marked internal clock-enable helper in `gpio.c`; it modifies `gpio.c`, so 2.1.2 serialises after this task — never in parallel. At execution time this task writes `tmp/handoff/2.1.1.md` with the actual API shape and the marked helper's location; 2.1.2's sub-agent reads it first. |
 
-**Tasks 2.1.2–2.1.5** follow the same template. 2.1.2 (`rcc.h`, clock enable and derived dividers from config frequencies) serialises after 2.1.1. 2.1.3 (pin-map board config consumption — additive new file) may run parallel to nothing in-stage but creates rather than grows. 2.1.4 writes the on-target smoke asset; gate execution belongs to the main agent. 2.1.5 is promotion: push to `ws-base-libs`, tag `v0.1.0`, `deps.json` entry, fetch, remove workshop copy, prove consumption with a stub consumer test under `tests/`.
+**Tasks 2.1.2–2.1.5** follow the same template. 2.1.2 (`rcc.h`, clock enable and derived dividers from config frequencies) serialises after 2.1.1. 2.1.3 (pin-map board config consumption — additive new file) may run parallel to nothing in-stage but creates rather than grows. 2.1.4 writes the on-target smoke asset; gate execution belongs to the main agent. 2.1.5 is promotion: push to `ws-base-libs`, tag `v0.1.0`, `deps.json` entry, `sync` into `$WS_ROOT/ws-libs/`, remove workshop copy, prove consumption with a stub consumer test under `tests/`.
 
 The example shows the family's rules working together: conflict avoidance (2.1.2 modifies 2.1.1's file ⇒ serial), additive over growth (2.1.3 is a new file), stage brief as system prompt, libs uniform to consumers (after 2.1.5 the HAL is just another `deps.json` entry), and self-contained briefs (the task inlines every name it needs).
 
@@ -625,10 +709,10 @@ The ask-the-user centerpiece for this language layer: used during the questionin
 |---|---|---|---|---|
 | D1 | C dialect | C17 / C17 + named C23 features | C17 everywhere; C23 features only when the pinned toolchain fully supports them and the choice is recorded | `project_understanding.md` — toolchain answers |
 | D2 | Compiler pin | arm-none-eabi-gcc / clang; exact minimum version | One pinned compiler + minimum version per family, recorded and changed only deliberately | `project_understanding.md` — toolchain answers |
-| D3 | Presets | `CMakePresets.json` with named presets (per board where needed) / raw flags | Named presets (`debug`, `release`, …) as the only configure/build vocabulary | `project_understanding.md` — toolchain answers |
+| D3 | Presets | `CMakePresets.json` with named host + target presets (per board where needed) / raw flags | Named presets for both host and target (`host-debug`/`host-release`, `target-debug`/`target-release`) as the sole configure/build vocabulary | `project_understanding.md` — toolchain answers |
 | D4 | Build dirs | One dir per preset/board under `build/` / shared | `build/<preset>[-<board>]` | `project_understanding.md` — toolchain answers |
 | D5 | Task scripts + workspace | `scripts/` wrappers run through the provider workspace container / raw commands | Wrappers for build/test/flash/debug/monitor/lint/format; briefs and CI invoke only the scripts | `project_understanding.md` — toolchain answers + workspace answers |
-| D6 | Size & stack budgets | Budgets enforced at gate 1 / report only | Budgets where the product has them (flash/RAM/stack per context); report-only otherwise | `project_understanding.md` — toolchain answers |
+| D6 | Size & stack budgets | Budgets enforced at gate 1 / report only | Budgets where the product has them (flash = `text + data`, RAM = `data + bss`, stack per context); gate-1 enforced | `project_understanding.md` — toolchain answers |
 | D7 | Host test build | Native build with fake HAL (default) / on-target only | Fake-HAL host build as the default test tier; on-target for real errata and timing | `project_understanding.md` — testing answers |
 | D8 | Static analysis | clang-tidy / cppcheck / both / none | One pinned linter invoked via `scripts/lint.sh`, warnings are gate-1 facts | `project_understanding.md` — toolchain answers |
 | D9 | libc policy | Freestanding only / freestanding + minimal libc (newlib-nano, picolibc) / larger | Freestanding + the smallest libc that covers the recorded needs (e.g. tiny printf for logging); `malloc` stays off | `project_understanding.md` — toolchain answers |
@@ -661,7 +745,7 @@ The ask-the-user centerpiece for this language layer: used during the questionin
 
 | Good | Bad |
 |---|---|
-| error struct returned by value; result via out-param | `bool` return with the error in a global |
+| `WS_ERROR_TYPE` struct returned by value (`code`, `severity`, `message`, `source`); result via out-param | `bool` return, bare enum typedef, or error in a global |
 | `message`/`source` are string literals in flash | message built on the stack and returned |
 | caller branches on `WS_FAILED(err)` and routes | caller asserts or ignores the error |
 | catalog entry: code, meaning, typical recovery | `WS_ERR_GENERIC` used from twelve call sites |
@@ -670,15 +754,22 @@ The ask-the-user centerpiece for this language layer: used during the questionin
 
 | Good | Bad |
 |---|---|
-| one toolchain file per family; flags in presets | flags sprinkled across scripts and CMakeLists |
+| one toolchain file per family; host + target presets in `CMakePresets.json` | flags sprinkled across scripts, README, and CMakeLists |
 | host tests against `fake/`; on-target for errata | every test needs a board |
-| `deps.json` pins FreeRTOS, LVGL, FatFS, CMSIS, `ws-hal-*` | vendored source drops in `third_party/` with no ref |
+| `deps.json` pins FreeRTOS, LVGL, FatFS, CMSIS, `ws-hal-*-embedded-c` and links from `$WS_ROOT/ws-libs/` | vendored source drops copied into the project tree with no pin |
 | README shows the canonical scripts | README invents its own build one-liner |
 
 ---
+
+## Amendments
+
+| What broke | Why | Rule | Where |
+|---|---|---|---|
+| *(None recorded yet — failure-mode-first entries land here per base §14.)* | — | — | — |
 
 ## Change Log
 
 | Change | Where |
 |---|---|
-| Initial version (pre-author draft for lead review) — Embedded C/CMake language layer: C17 freestanding discipline (§2), toolchain/presets/scripts/host-test build (§3), `ws_` prefix naming (§4), two-root include model (§5), heap-free error values via `WS_ERROR_TYPE` (§6), `ws_isystem_t` vtable contract (§7), four-artifact app layer with generated `user_types.h` (§8), wire-ready payloads with explicit codecs (§9), manifest/CMake consumption incl. CMSIS as dependency material (§10), base-lib and `ws-hal-<family>` layouts with per-peripheral headers and `fake/` seam (§11), project layout (§12), worked example Stage 2.1 ws-hal-stm32f4 GPIO (§13), planning question catalog D1–D13 (§14), Good vs Bad (§15) | all |
+| Initial version — Embedded C/CMake language layer: C17 freestanding discipline (§2), toolchain/presets/scripts/host-test build (§3), `ws_` prefix naming (§4), two-root include model (§5), heap-free error values via `WS_ERROR_TYPE` (§6), `ws_isystem_t` vtable contract (§7), four-artifact app layer with generated `user_types.h` (§8), wire-ready payloads with explicit codecs (§9), manifest/CMake consumption incl. CMSIS as dependency material (§10), base-lib and `ws-hal-*` layouts with per-peripheral headers and `fake/` seam (§11), project layout (§12), worked example (§13), planning question catalog D1–D13 (§14), Good vs Bad (§15) | all |
+| Spec-audit cleanup: aligned base-lib naming (`ws-<name>-embedded-c`, `ws-hal-<family>-embedded-c`) and `$WS_ROOT/ws-libs/` linking (never copying into `third_party/` in repo tree) with base §3/§8 (§4, §5.1, §10, §11, §12, §13, §15); inlined self-contained `deps.json` schema removing dangling `system_architecture_spec.md §13.1` reference (§10.1); added `ws_severity_t` to `WS_ERROR_TYPE` and forbade bare-enum error typedefs across base libs (§6); resolved §5.2 vs §8.2 `app_api.c` HAL-include contradiction via `boards/<board>/board_init.c`; mandated host + target presets and Berkeley `text + data` flash calculation (§3, §14); aligned `ws_time_t` (`uint64_t`) callback contract (§9), multi-instance HAL handles and bounded polling timeouts (§11.1), and `hardware/wiring/pin_map.md` / `$WS_ROOT/ws-docs/` layout (§12); removed stray `cpp23_tech_spec.md` reference (§5.4) and added Amendments section per base §14 | §1, §3, §4, §5, §6, §8.2, §9, §10, §11, §12, §13, §14, §15, Amendments |

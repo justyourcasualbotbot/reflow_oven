@@ -81,3 +81,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: tmp/handoff/P0.S4.T2.md (executor report pending — acceptance based on main-agent verification battery)
 - commit: e1b31a81a93f3e62d5e8449b8f7745446c1ce64a
 - notes: on-target flash + console hello ESCALATED to the bench (lead) — gate-4 item; VERIFY notes carry provisional clock/memory values
+
+## P0.S4.T2 (remediation & gate close) — Phase 0 spec reconciliation, blocker fixes, sim harness, GitHub publish & bench verification
+- date: 2026-11-24
+- outcome: done
+- tests: build.sh all (host-debug/host-release/target-debug/target-release, target-release flash 9688 B / RAM 4504 B), test.sh (Unity + standalone base libs + clean-CI FetchContent offline check), lint.sh (0 findings), format.sh --check (clean), reflow_sim --demo & interactive REPL, on-target flash + reset + disconnect/reconnect VCP "reflow_oven: hello world" on STM32F746G-DISCO (gates 1–4 green)
+- handoff: docs/gates/phase_0_gate.md
+- commit: main (pushed to origin)
+- notes: reconciled specs (incl. ws-workspaces org model); hardened ws-error/ws-bus/ws-hal-stm32f7 (216 MHz PLL w/ bit-29 RMW, TIM2 64-bit timebase, USARTv2 ICR ORE clear, fpv5-sp-d16, heap link ban) and published v0.1.0 to ws-base-libs; published ws-workspaces/stm32 v0.1.0 and ws-tools; removed libs/base/ workshop copies; installed /etc/udev/rules.d/49-stlink.rules for ST-Link/V2-1 PID 3752.

@@ -17,13 +17,13 @@
 **P0.S1.T1 — `$WS_ROOT` + sync + docs store**
 - **Deliverable:** `~/ws/` tree (`ws-libs/ ws-sandboxes/ ws-workspaces/ ws-tools/ ws-docs/`), a `sync` entry point in `ws-tools/` that materialises `deps.json` pins into `$WS_ROOT`, and the empty shared docs store.
 - **Outputs:** `~/ws/**` (outside the repo), `ws-tools/sync.sh` (workshop repo).
-- **Steps:** 1) create the tree; 2) write `sync.sh` (read `deps.json`, fetch pinned refs into `ws-libs/`/`third_party/` contract per `embedded_c_tech_spec.md` §10); 3) document one usage example in its README.
+- **Steps:** 1) create the tree; 2) write `sync.sh` (read `deps.json`, materialise pinned refs into `$WS_ROOT/ws-libs/` per `embedded_c_tech_spec.md` §10); 3) document one usage example in its README.
 - **Tests:** running sync with a sample pin materialises the pinned checkout; idempotent re-run is a no-op.
 - **Learn:** the workshop-vs-cache split — a dependency is *linked*, never copied.
 
-**P0.S1.T2 — workspaces repo + `stm32/` workspace**
-- **Deliverable:** the workspaces repo with `stm32/`: pinned Docker image (arm-none-eabi-gcc ≥ 13.2, CMake, Ninja, clang-tidy, **OpenOCD** — Python tooling ruled out, lead decision; flash/debug automation driven through C++ where scripted) and build/flash/monitor entry points.
-- **Outputs:** workspaces repo `stm32/**` (its own repo — outside this project tree).
+**P0.S1.T2 — `ws-workspaces/stm32` workspace**
+- **Deliverable:** `ws-workspaces/stm32` repository (in the `ws-workspaces` org, cloned to `$WS_ROOT/ws-workspaces/stm32/`): pinned Docker image (arm-none-eabi-gcc ≥ 13.2, CMake, Ninja, clang-tidy, **OpenOCD** — Python tooling ruled out, lead decision; flash/debug automation driven through C++ where scripted) and build/flash/monitor entry points.
+- **Outputs:** `ws-workspaces/stm32/**` (its own repo in `ws-workspaces` — outside this project tree).
 - **Steps:** 1) Dockerfile with pinned toolchain; 2) entry points wrapping build/flash/monitor; 3) verify image builds and compiles a trivial ARM image; 4) record hardware attachment (on-board ST-Link via USB).
 - **Tests:** containerized hello-world cross-build; flash dry-run report.
 - **Depends:** P0.S1.T1 (workspace sees `$WS_ROOT`).
@@ -37,7 +37,7 @@
 ### S0.2 Repo scaffold
 
 **P0.S2.T1 — repository + skeleton**
-- **Deliverable:** `reflow_oven` repo with the full directory skeleton, `deps.json`, toolchain files (target + host), `CMakePresets.json` (`debug`/`release`), `.gitignore`, README (canonical commands).
+- **Deliverable:** `reflow_oven` repo with the full directory skeleton, `deps.json`, toolchain files (target + host), `CMakePresets.json` (`host-debug`/`host-release`/`target-debug`/`target-release`), `.gitignore`, README (canonical commands).
 - **Outputs:** repo root scaffold (`CMakeLists.txt`, `cmake/`, `src/`, `tests/`, `config/`, `deps.json`, `README.md`, `.gitignore`).
 - **Steps:** 1) lead creates the GitHub repo (request block, `git_workflow.md` §8); 2) scaffold per `embedded_c_tech_spec.md` §12; 3) empty `main` app builds for target and host; 4) size/stack report wired into the build.
 - **Tests:** both builds pass with `-Wall -Wextra -Werror`; size report prints.
@@ -77,8 +77,8 @@
 
 **P0.S4.T2 — timebase + UART console**
 - **Deliverable:** `timebase.h` (µs ticks, delays) + `uart.h` console (logging seam) + fakes + tests; on-target hello over ST-Link VCP.
-- **Outputs:** HAL `timebase/`, `uart/`, fakes, tests; `src/app/main.c` hello path.
-- **Steps:** 1) SysTick-based timebase; 2) UART driver + tiny printf seam (D9); 3) host tests (fake clock steers); 4) flash + observe hello.
+- **Outputs:** HAL `timebase/`, `uart/`, fakes, tests; `boards/stm32f746g_disco/board_init.c` + `src/app/app_api.c` hello path.
+- **Steps:** 1) 32-bit TIM2-based 1 MHz monotonic timebase (leaving `SysTick_Handler` free for FreeRTOS); 2) UART driver + tiny printf seam (D9); 3) host tests (fake clock steers); 4) flash + observe hello.
 - **Depends:** P0.S4.T1.
 - **Learn:** the timebase everything else will trust; why logging is a seam, not `printf` scattered around.
 
