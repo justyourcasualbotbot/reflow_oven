@@ -1,0 +1,107 @@
+/**
+ * @file temp_sampling.h
+ * @brief Temperature sampling system (P2.S2.T2).
+ *
+ * Implements ws_isystem_t, runs at 100 ms cadence, filters valid MAX31855
+ * readings into °C x 100, classifies sensor/SPI faults, owns its 8 x 16 B
+ * DropOldest inbound queue, and publishes TemperatureSampled on ws-bus.
+ *
+ * Physically HAL-free: sensor reads enter through the injected ws_temp_reader_fn_t
+ * callback (wired to ws_max31855_hw_read in app_api.c, or scripted in host tests).
+ */
+#ifndef WS_TEMP_SAMPLING_H
+#define WS_TEMP_SAMPLING_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <isystem.h>
+#include <max31855.h>
+#include <reflow_events.h>
+#include <ws/bus/bus.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define WS_TEMP_FILTER_MAX 8u
+#define WS_TEMP_CAL_LIMIT_CENTI_C 5000 /* +/- 50.00 C calibration offset bound */
+
+typedef ws_max31855_error_t (*ws_temp_reader_fn_t)(void *ctx, ws_max31855_reading_t *out);
+
+typedef enum {
+    WS_TEMP_SAMPLING_OK = 0,
+    WS_TEMP_SAMPLING_BAD_CONFIG,
+    WS_TEMP_SAMPLING_NOT_RUNNING,
+    WS_TEMP_SAMPLING_BUS_FAILED,
+} ws_temp_sampling_err_t;
+WS_ERROR_TYPE(ws_temp_sampling_err_t, ws_temp_sampling_error_t);
+
+typedef struct {
+    ws_bus_t *bus;
+    uint64_t (*now_us)(void);
+    ws_temp_reader_fn_t reader;
+    void *reader_ctx;
+    uint32_t sample_period_ms; /**< Sampling cadence in ms (default 100 ms). */
+    uint8_t filter_window; /**< Moving-average window 1..WS_TEMP_FILTER_MAX. */
+    ws_temp_centi_c_t cal_offset_centi_c; /**< Signed thermocouple offset in C * 100. */
+    ws_temp_centi_c_t
+        max_step_centi_c; /**< 0 = disabled; else max delta per sample before NOISE. */
+} ws_temp_sampling_cfg_t;
+
+typedef struct {
+    const ws_isystem_t *vtable;
+    ws_temp_sampling_cfg_t cfg;
+    bool initialized;
+    bool running;
+    bool queue_subscribed;
+
+    /* Per-system inbound queue (8 x 16 B, DropOldest per project_understanding.md §3.3). */
+    ws_msg_header_t q_headers[WS_TEMP_SAMPLING_QUEUE_DEPTH];
+    uint16_t q_lens[WS_TEMP_SAMPLING_QUEUE_DEPTH];
+    bool q_dispatched[WS_TEMP_SAMPLING_QUEUE_DEPTH];
+    uint8_t q_payloads[WS_TEMP_SAMPLING_QUEUE_DEPTH * WS_TEMP_SAMPLING_QUEUE_PAYLOAD];
+    ws_queue_storage_t q_storage;
+    ws_queue_t inbound_queue;
+
+    /* Moving-average filter ring buffer (zero heap). */
+    ws_temp_centi_c_t filter_ring[WS_TEMP_FILTER_MAX];
+    uint8_t filter_head;
+    uint8_t filter_count;
+
+    /* Cadence & latest sample telemetry. */
+    bool has_sampled;
+    bool has_valid_sample;
+    ws_time_ms_t last_sample_ms;
+    ws_temp_centi_c_t last_valid_raw_centi_c;
+    ws_temp_sample_msg_t last_sample;
+    ws_health_status_t health;
+} ws_temp_sampling_t;
+
+/** @brief Bind config and vtable prior to calling ws_isystem_t::initialize(). */
+ws_temp_sampling_error_t ws_temp_sampling_setup(ws_temp_sampling_t *sys,
+                                                const ws_temp_sampling_cfg_t *cfg);
+
+/** @brief Return the ws_isystem_t vtable for temp_sampling. */
+const ws_isystem_t *ws_temp_sampling_vtable(void);
+
+/**
+ * @brief Execute one cooperative/task step of temp_sampling.
+ *
+ * Drains inbound commands (e.g. SetTempCalOffset) immediately and performs a
+ * sensor read + TemperatureSampled broadcast whenever sample_period_ms has elapsed.
+ * Sets *out_sampled (if non-NULL) to true when a new sample was published.
+ */
+ws_temp_sampling_error_t ws_temp_sampling_step(ws_temp_sampling_t *sys, bool *out_sampled);
+
+/** @brief Read the most recently published sample snapshot. */
+bool ws_temp_sampling_last_sample(const ws_temp_sampling_t *sys, ws_temp_sample_msg_t *out);
+
+/** @brief Read the active calibration offset in centi-degrees Celsius. */
+ws_temp_centi_c_t ws_temp_sampling_cal_offset(const ws_temp_sampling_t *sys);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* WS_TEMP_SAMPLING_H */

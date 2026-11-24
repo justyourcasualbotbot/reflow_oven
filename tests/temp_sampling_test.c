@@ -1,0 +1,290 @@
+/**
+ * @file temp_sampling_test.c
+ * @brief Unity host tests for the temp_sampling system (P2.S2.T2).
+ *
+ * Tests against an in-process ws-bus with steerable clock:
+ *   - ws_isystem_t lifecycle & health transitions
+ *   - 100 ms sample cadence
+ *   - C * 100 conversion, moving-average filter, calibration offset, filter reset on fault
+ *   - fault classification (OPEN, SHORT, NOISE frame, NOISE spike, SPI_COMM)
+ *   - 8 x 16 B DropOldest inbound queue behavior (project_understanding.md §3.3)
+ */
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <unity.h>
+
+#include <reflow_events.h>
+#include <temp_sampling.h>
+#include <ws/bus/bus.h>
+
+static uint64_t s_sim_us = 0u;
+
+static uint64_t s_now_us(void)
+{
+    return s_sim_us;
+}
+
+typedef struct {
+    ws_max31855_err_t next_err;
+    ws_temp_centi_c_t tc_centi_c;
+    ws_temp_centi_c_t cjc_centi_c;
+    uint8_t fault_bits;
+    uint32_t read_count;
+} fake_reader_t;
+
+static ws_max31855_error_t s_fake_read(void *ctx, ws_max31855_reading_t *out)
+{
+    fake_reader_t *r = (fake_reader_t *)ctx;
+    r->read_count += 1u;
+    *out = (ws_max31855_reading_t){
+        .thermocouple_centi_c = r->tc_centi_c,
+        .internal_centi_c = r->cjc_centi_c,
+        .raw_frame = 0u,
+        .fault_bits = r->fault_bits,
+    };
+    if (r->next_err != WS_MAX31855_OK) {
+        return WS_ERR(ws_max31855_error_t, r->next_err, WS_SEVERITY_DEGRADED, "injected fault",
+                      "fake_reader");
+    }
+    return WS_ERR_OK(ws_max31855_error_t);
+}
+
+static ws_bus_t s_bus;
+static ws_queue_t s_obs_queue;
+WS_BUS_QUEUE_STORAGE(s_obs_storage, 16u, 32u);
+
+static ws_temp_sampling_t s_sys;
+static fake_reader_t s_reader;
+
+static const ws_bus_cfg_t k_bus_cfg = {
+    .max_subscribers = 4u,
+    .now_us = s_now_us,
+};
+
+static bool s_pop_sample(ws_temp_sample_msg_t *out)
+{
+    for (;;) {
+        ws_msg_header_t hdr = { 0 };
+        uint8_t payload[32];
+        uint16_t len = 0u;
+        if (WS_FAILED(ws_bus_receive(&s_obs_queue, &hdr, payload, sizeof(payload), &len))) {
+            return false;
+        }
+        if (hdr.type != NULL && strcmp(hdr.type, WS_EVT_TEMPERATURE_SAMPLED) == 0 &&
+            len == (uint16_t)sizeof(*out)) {
+            return ws_copy_bytes(out, sizeof(*out), payload, sizeof(*out));
+        }
+    }
+}
+
+void setUp(void)
+{
+    s_sim_us = 0u;
+    s_reader = (fake_reader_t){
+        .next_err = WS_MAX31855_OK,
+        .tc_centi_c = 2500,
+        .cjc_centi_c = 2400,
+        .fault_bits = 0u,
+        .read_count = 0u,
+    };
+    s_bus = (ws_bus_t){ 0 };
+    s_obs_queue = (ws_queue_t){ 0 };
+
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+    const ws_queue_cfg_t obs_cfg = {
+        .depth = 16u,
+        .payload_size = 32u,
+        .overflow = WS_OVERFLOW_DROP_OLDEST,
+        .filters = NULL,
+        .filter_count = 0u,
+        .storage = &s_obs_storage,
+    };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_subscribe(&s_bus, &obs_cfg, &s_obs_queue)));
+
+    const ws_temp_sampling_cfg_t cfg = {
+        .bus = &s_bus,
+        .now_us = s_now_us,
+        .reader = s_fake_read,
+        .reader_ctx = &s_reader,
+        .sample_period_ms = 100u,
+        .filter_window = 4u,
+        .cal_offset_centi_c = 0,
+        .max_step_centi_c = 5000,
+    };
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_setup(&s_sys, &cfg)));
+}
+
+void tearDown(void)
+{
+}
+
+static void test_lifecycle_and_100ms_cadence(void)
+{
+    const ws_isystem_t *vt = s_sys.vtable;
+    TEST_ASSERT_EQUAL_STRING("temp_sampling", vt->name(&s_sys));
+    TEST_ASSERT_EQUAL_INT(WS_HEALTH_STOPPED, vt->health(&s_sys).state);
+
+    /* Cannot step before init/start. */
+    bool sampled = false;
+    TEST_ASSERT_EQUAL_INT(WS_TEMP_SAMPLING_NOT_RUNNING,
+                          ws_temp_sampling_step(&s_sys, &sampled).code);
+
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(vt->start(&s_sys)));
+    TEST_ASSERT_EQUAL_INT(WS_HEALTH_HEALTHY, vt->health(&s_sys).state);
+
+    /* t = 0 ms: first sample fires immediately. */
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, &sampled)));
+    TEST_ASSERT_TRUE(sampled);
+    TEST_ASSERT_EQUAL_UINT32(1u, s_reader.read_count);
+
+    /* t = 50 ms and t = 99 ms: cadence not met, no sensor read. */
+    s_sim_us = UINT64_C(50000);
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, &sampled)));
+    TEST_ASSERT_FALSE(sampled);
+    s_sim_us = UINT64_C(99000);
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, &sampled)));
+    TEST_ASSERT_FALSE(sampled);
+    TEST_ASSERT_EQUAL_UINT32(1u, s_reader.read_count);
+
+    /* t = 100 ms: second sample fires. */
+    s_sim_us = UINT64_C(100000);
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, &sampled)));
+    TEST_ASSERT_TRUE(sampled);
+    TEST_ASSERT_EQUAL_UINT32(2u, s_reader.read_count);
+
+    TEST_ASSERT_TRUE(WS_OK(vt->stop(&s_sys)));
+    TEST_ASSERT_EQUAL_INT(WS_HEALTH_STOPPED, vt->health(&s_sys).state);
+}
+
+static void test_moving_average_filter_and_cal_offset(void)
+{
+    const ws_isystem_t *vt = s_sys.vtable;
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(vt->start(&s_sys)));
+
+    /* Feed 4 valid readings: 20.00, 22.00, 24.00, 26.00 -> averages 20, 21, 22, 23 C. */
+    const ws_temp_centi_c_t seq[5] = { 2000, 2200, 2400, 2600, 2800 };
+    const ws_temp_centi_c_t exp[5] = { 2000, 2100, 2200, 2300, 2500 };
+
+    for (uint32_t i = 0u; i < 5u; ++i) {
+        s_sim_us = (uint64_t)i * UINT64_C(100000);
+        s_reader.tc_centi_c = seq[i];
+        bool sampled = false;
+        TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, &sampled)));
+        TEST_ASSERT_TRUE(sampled);
+
+        ws_temp_sample_msg_t msg = { 0 };
+        TEST_ASSERT_TRUE(s_pop_sample(&msg));
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);
+        TEST_ASSERT_EQUAL_INT32(exp[i], msg.temp_centi_c);
+        TEST_ASSERT_EQUAL_UINT32(i * 100u, msg.sample_time_ms);
+    }
+}
+
+static void test_fault_classification_and_spi_path(void)
+{
+    const ws_isystem_t *vt = s_sys.vtable;
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(vt->start(&s_sys)));
+
+    ws_temp_sample_msg_t msg = { 0 };
+
+    /* Start valid at 100.00 C. */
+    s_reader.tc_centi_c = 10000;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);
+
+    /* Noise spike (+80 C in 100 ms > 50 C limit) -> WS_TEMP_FAULT_NOISE, filter unpolluted. */
+    s_sim_us += UINT64_C(100000);
+    s_reader.tc_centi_c = 18000;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_FAULT_NOISE, msg.validity);
+    TEST_ASSERT_EQUAL_INT(WS_HEALTH_DEGRADED, vt->health(&s_sys).state);
+
+    /* Open circuit -> WS_TEMP_FAULT_OPEN. */
+    s_sim_us += UINT64_C(100000);
+    s_reader.next_err = WS_MAX31855_SENSOR_OPEN;
+    s_reader.fault_bits = WS_MAX31855_FLAG_OC;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_FAULT_OPEN, msg.validity);
+    TEST_ASSERT_EQUAL_UINT8(WS_MAX31855_FLAG_OC, msg.fault_flags);
+
+    /* Short circuit -> WS_TEMP_FAULT_SHORT. */
+    s_sim_us += UINT64_C(100000);
+    s_reader.next_err = WS_MAX31855_SENSOR_SHORT;
+    s_reader.fault_bits = WS_MAX31855_FLAG_SCG;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_FAULT_SHORT, msg.validity);
+
+    /* SPI comm error -> WS_TEMP_FAULT_SPI_COMM. */
+    s_sim_us += UINT64_C(100000);
+    s_reader.next_err = WS_MAX31855_SPI_COMM;
+    s_reader.fault_bits = 0u;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_FAULT_SPI_COMM, msg.validity);
+
+    /* Recovery back to valid 30.00 C: filter was reset on fault, so output is immediately 30.00 C.
+     */
+    s_sim_us += UINT64_C(100000);
+    s_reader.next_err = WS_MAX31855_OK;
+    s_reader.tc_centi_c = 3000;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);
+    TEST_ASSERT_EQUAL_INT32(3000, msg.temp_centi_c);
+    TEST_ASSERT_EQUAL_INT(WS_HEALTH_HEALTHY, vt->health(&s_sys).state);
+}
+
+static void test_inbound_queue_8x16_drop_oldest(void)
+{
+    const ws_isystem_t *vt = s_sys.vtable;
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(vt->start(&s_sys)));
+
+    /* Flood 12 SetTempCalOffset commands into the 8-deep DropOldest inbound queue. */
+    for (int32_t i = 1; i <= 12; ++i) {
+        const ws_set_temp_cal_cmd_t cmd = {
+            .cal_offset_centi_c = i * 25,
+            .actor = { .role = (uint8_t)WS_ROLE_ADMIN, .account_id = 1u },
+            .reserved = 0u,
+        };
+        const ws_msg_header_t hdr = {
+            .type = WS_CMD_SET_TEMP_CAL,
+            .source = "test_settings",
+            .timestamp_us = 0u,
+            .correlation_id = ws_bus_next_correlation(&s_bus),
+            .expects_response = false,
+        };
+        TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &hdr, &cmd, (uint16_t)sizeof(cmd))));
+    }
+
+    /* Queue depth is capped at 8 (oldest 4 dropped, newest 8 kept). */
+    TEST_ASSERT_EQUAL_UINT16(WS_TEMP_SAMPLING_QUEUE_DEPTH, s_sys.inbound_queue.count);
+
+    s_reader.tc_centi_c = 2500;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_EQUAL_UINT16(0u, s_sys.inbound_queue.count);
+    TEST_ASSERT_EQUAL_INT32(300, ws_temp_sampling_cal_offset(&s_sys));
+
+    ws_temp_sample_msg_t msg = { 0 };
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_INT32(2800, msg.temp_centi_c); /* 25.00 + 3.00 C offset */
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_lifecycle_and_100ms_cadence);
+    RUN_TEST(test_moving_average_filter_and_cal_offset);
+    RUN_TEST(test_fault_classification_and_spi_path);
+    RUN_TEST(test_inbound_queue_8x16_drop_oldest);
+    return UNITY_END();
+}

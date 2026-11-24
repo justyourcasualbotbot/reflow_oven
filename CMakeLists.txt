@@ -53,13 +53,16 @@ target_link_libraries(reflow_drivers
 
 # --- reflow_core: hidden app implementation (HAL-free, PRIVATE internals) ----
 add_library(reflow_core STATIC
-    src/app/app_api.c)
+    src/app/app_api.c
+    src/systems/temp_sampling/temp_sampling.c)
 target_include_directories(reflow_core
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include/user"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
-        "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware")
+        "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling")
 target_link_libraries(reflow_core
     PUBLIC ws-error-embedded-c
     PRIVATE ws_board reflow_drivers ws-bus-embedded-c)
@@ -121,6 +124,19 @@ else()
         tests/max31855_test.c)
     target_link_libraries(max31855_test PRIVATE reflow_drivers ws-hal-stm32f7-embedded-c unity)
     add_test(NAME max31855_test COMMAND max31855_test)
+
+    add_executable(temp_sampling_test
+        tests/temp_sampling_test.c)
+    target_include_directories(temp_sampling_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling")
+    target_link_libraries(temp_sampling_test PRIVATE
+        reflow_core
+        reflow_drivers
+        ws-bus-embedded-c
+        unity)
+    add_test(NAME temp_sampling_test COMMAND temp_sampling_test)
 
     add_executable(reflow_sim
         tests/sim/phase0_sim.c)
