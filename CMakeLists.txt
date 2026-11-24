@@ -38,6 +38,19 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(ws_board PRIVATE REFLOW_PLATFORM_HOST=1)
 endif()
 
+# --- reflow_drivers: hardware peripheral drivers (PRIVATE HAL, HAL-free API) -
+add_library(reflow_drivers STATIC
+    src/drivers/max31855/max31855.c)
+target_include_directories(reflow_drivers
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/drivers/max31855"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/user"
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware")
+target_link_libraries(reflow_drivers
+    PUBLIC ws-error-embedded-c
+    PRIVATE ws-hal-stm32f7-embedded-c)
+
 # --- reflow_core: hidden app implementation (HAL-free, PRIVATE internals) ----
 add_library(reflow_core STATIC
     src/app/app_api.c)
@@ -49,7 +62,7 @@ target_include_directories(reflow_core
         "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware")
 target_link_libraries(reflow_core
     PUBLIC ws-error-embedded-c
-    PRIVATE ws_board ws-bus-embedded-c)
+    PRIVATE ws_board reflow_drivers ws-bus-embedded-c)
 if(NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(reflow_core PRIVATE REFLOW_PLATFORM_HOST=1)
 endif()
@@ -103,6 +116,11 @@ else()
         tests/smoke_test.c)
     target_link_libraries(smoke_test PRIVATE reflow_core unity)
     add_test(NAME smoke_test COMMAND smoke_test)
+
+    add_executable(max31855_test
+        tests/max31855_test.c)
+    target_link_libraries(max31855_test PRIVATE reflow_drivers ws-hal-stm32f7-embedded-c unity)
+    add_test(NAME max31855_test COMMAND max31855_test)
 
     add_executable(reflow_sim
         tests/sim/phase0_sim.c)
