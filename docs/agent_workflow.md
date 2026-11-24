@@ -1,6 +1,6 @@
 # agent_workflow.md — Reflow Oven Controller (`reflow_oven`)
 
-**Status:** awaiting lead acceptance · **Date:** 2026-11-07 · **Floor:** base_tech_spec.md §11 + embedded_system_spec.md §17 (its minimums are carried here); git specifics live in `git_workflow.md` (base §10).
+**Status:** accepted (2026-11-24) · **Date:** 2026-11-07 · **Floor:** base_tech_spec.md §11 + embedded_system_spec.md §17 (its minimums are carried here); git specifics live in `git_workflow.md` (base §10).
 
 ## 1. Roles
 

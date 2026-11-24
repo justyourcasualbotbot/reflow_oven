@@ -1,6 +1,6 @@
 # project_plan.md — Reflow Oven Controller (`reflow_oven`)
 
-**Status:** awaiting lead acceptance · **Date:** 2026-11-07 · **Inputs:** `base_tech_spec.md` §9, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md`, `project_understanding.md`, `testing_spec.md`, `git_workflow.md`
+**Status:** accepted (2026-11-24) · **Date:** 2026-11-07 · **Inputs:** `base_tech_spec.md` §9, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md`, `project_understanding.md`, `testing_spec.md`, `git_workflow.md`
 
 **Conventions.** Task IDs are `P<phase>.S<stage>.T<task>` (git commit prefixes use them). Each task is a few hours' work with one deliverable. Briefs are **self-contained** (an executor reads only its stage context + task brief — never the specs). Steps are a **floor, not a script**; the implementer fills the rest to industry standards. **Outputs** are the task's exclusive files-touched surface — touching anything else is an escalation. Every task closes through the four gates (build → unit → integration → user test; `testing_spec.md`). Cross-cutting every task: role-aware contract seams (actor fields present now, enforcement only in P6) · hardware gates wherever energy is involved · host-first simulation (GUI seen in the LVGL PC simulator before any panel) · one commit per task via the git sub-agent.
 

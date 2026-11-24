@@ -1,6 +1,6 @@
 # git_workflow.md — Reflow Oven Controller (`reflow_oven`)
 
-**Status:** awaiting lead acceptance · **Date:** 2026-11-07 · **Authority:** base_tech_spec.md §10 binds; this doc records the project's specific decisions; everything this doc is silent on falls to the family's default git/GitHub conventions (git-workflow skill) — never a third convention set invented in conversation.
+**Status:** accepted (2026-11-24) · **Date:** 2026-11-07 · **Authority:** base_tech_spec.md §10 binds; this doc records the project's specific decisions; everything this doc is silent on falls to the family's default git/GitHub conventions (git-workflow skill) — never a third convention set invented in conversation.
 
 ## 1. Repository
 

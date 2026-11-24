@@ -1,6 +1,6 @@
 # testing_spec.md — Reflow Oven Controller (`reflow_oven`)
 
-**Status:** awaiting lead acceptance · **Date:** 2026-11-07 · **Inputs:** `base_tech_spec.md` §9/§13, `embedded_system_spec.md` §16/§16.1, `embedded_c_tech_spec.md` (host build, `tests/*_test.c`), `hardware_tech_spec.md` §6, `project_understanding.md`
+**Status:** accepted (2026-11-24) · **Date:** 2026-11-07 · **Inputs:** `base_tech_spec.md` §9/§13, `embedded_system_spec.md` §16/§16.1, `embedded_c_tech_spec.md` (host build, `tests/*_test.c`), `hardware_tech_spec.md` §6, `project_understanding.md`
 
 ## 1. Purpose & Boundary
 

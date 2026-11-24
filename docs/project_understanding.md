@@ -1,6 +1,6 @@
 # project_understanding.md — Reflow Oven Controller
 
-**Status:** awaiting lead acceptance · **Date:** 2026-11-07 · **Spec set:** `base_tech_spec.md`, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md` (see `spec_selection.md`)
+**Status:** accepted (2026-11-24) · **Date:** 2026-11-07 · **Spec set:** `base_tech_spec.md`, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md` (see `spec_selection.md`)
 
 ## 1. Project Idea & Scope
 

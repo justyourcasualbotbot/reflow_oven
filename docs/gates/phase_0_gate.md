@@ -1,6 +1,6 @@
 # Phase 0 Gate Guide — what you do at this gate
 
-**Phase:** 0 — Foundations · **Status:** Phase 0 complete and bench-verified on real STM32F746G-DISCO hardware (host + target builds, Unity + standalone base-lib tests, `clang-tidy`, `clang-format`, Gate-1 size budgets, interactive simulator, GitHub repos/tags pushed, and ST-Link flash + VCP console hello + reset/reconnect all verified). Ready for lead acceptance of planning docs and `phase-0` tag.
+**Phase:** 0 — Foundations · **Status:** **ACCEPTED & TAGGED (`phase-0`, 2026-11-24)** — all Phase 0 gates (build, unit, integration, host simulator, GitHub repos/tags, and ST-Link bench verification on STM32F746G-DISCO) passed and signed off by the lead.
 
 ---
 
@@ -37,5 +37,5 @@
 - Host udev rule `/etc/udev/rules.d/49-stlink.rules` installed (`0483:3752` USB + VCP) and `ws-workspaces/stm32/run.sh` updated to forward `/dev/ttyACM*` + `plugdev`/`dialout`.
 - Flashed `build/target-debug/reflow_app` via OpenOCD (`Verified OK`), observed `reflow_oven: hello world` at 115200 8N1 over `/dev/ttyACM0`, and verified hardware reset + USB disconnect/reconnect + monitor recovery.
 
-### 4. Accept planning docs & tag `phase-0` (lead sign-off)
-Once bench test passes and you sign off on the planning docs (`docs/project_understanding.md`, `testing_spec.md`, `git_workflow.md`, `project_plan.md`, `agent_workflow.md`), flip their status headers to `accepted` and tag **`phase-0`**.
+### 4. Accept planning docs & tag `phase-0` — DONE
+Planning docs (`docs/project_understanding.md`, `testing_spec.md`, `git_workflow.md`, `project_plan.md`, `agent_workflow.md`) accepted by the lead on 2026-11-24 and Phase 0 closed on annotated tag **`phase-0`**.
