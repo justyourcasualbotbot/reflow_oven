@@ -1,8 +1,23 @@
 {
   "third_party": {
-    "dir": "third_party/",
+    "dir": "$WS_ROOT/ws-libs",
     "search_paths": [],
     "external_libs": {
+      "ws-error-embedded-c": {
+        "type": "git",
+        "url": "https://github.com/ws-base-libs/ws-error-embedded-c",
+        "ref": "v0.1.0"
+      },
+      "ws-bus-embedded-c": {
+        "type": "git",
+        "url": "https://github.com/ws-base-libs/ws-bus-embedded-c",
+        "ref": "v0.1.0"
+      },
+      "ws-hal-stm32f7-embedded-c": {
+        "type": "git",
+        "url": "https://github.com/ws-base-libs/ws-hal-stm32f7-embedded-c",
+        "ref": "v0.1.0"
+      },
       "CMSIS_6": {
         "type": "git",
         "url": "https://github.com/ARM-software/CMSIS_6",
@@ -14,7 +29,13 @@
         "ref": "v1.2.10"
       }
     },
-    "downloaded_libs": {},
+    "downloaded_libs": {
+      "Unity": {
+        "type": "fetchcontent",
+        "url": "https://github.com/ThrowTheSwitch/Unity",
+        "tag": "v2.6.1"
+      }
+    },
     "system_packages": {}
   }
 }

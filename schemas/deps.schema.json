@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://reflow-oven.local/schemas/deps.schema.json",
   "title": "reflow_oven dependency manifest",
-  "description": "Schema for deps.json. Validates the third_party manifest: one directory, search paths, and three libraries maps (external_libs, downloaded_libs, system_packages).",
+  "description": "Strict schema for deps.json (embedded_c_tech_spec.md §10.1). Git submodules are disallowed; all dependencies link from $WS_ROOT/ws-libs/ (or build/_deps/ in clean CI).",
   "type": "object",
   "required": ["third_party"],
   "additionalProperties": false,
@@ -15,26 +15,26 @@
         "dir": {
           "type": "string",
           "minLength": 1,
-          "description": "Directory (project-root-relative) where third-party sources are obtained."
+          "description": "Logical synced cache path (e.g. $WS_ROOT/ws-libs)."
         },
         "search_paths": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
-          "description": "Extra include/library search paths (may be empty)."
+          "description": "Extra host search paths appended verbatim to CMAKE_PREFIX_PATH."
         },
         "external_libs": {
           "type": "object",
-          "description": "Externally hosted libraries obtained at configure time.",
+          "description": "Base libs and pinned external git repositories.",
           "additionalProperties": { "$ref": "#/definitions/fetched_entry" }
         },
         "downloaded_libs": {
           "type": "object",
-          "description": "Downloaded libraries (same entry shape as external_libs).",
+          "description": "External middleware and test frameworks.",
           "additionalProperties": { "$ref": "#/definitions/fetched_entry" }
         },
         "system_packages": {
           "type": "object",
-          "description": "Packages provided by the host system via find_package, with optional fetch fallback.",
+          "description": "Host system packages discovered via find_package, with optional pinned fallback.",
           "additionalProperties": { "$ref": "#/definitions/system_package_entry" }
         }
       }
@@ -42,47 +42,28 @@
   },
   "definitions": {
     "git_ref": {
-      "description": "A pinned git ref or tag. Exactly one of ref/tag must be present on the entry.",
       "type": "string",
       "minLength": 1
     },
     "fetched_entry": {
       "type": "object",
-      "required": ["type"],
+      "required": ["type", "url"],
       "additionalProperties": false,
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["submodule", "git", "fetchcontent"]
+          "enum": ["git", "fetchcontent"]
         },
         "url": {
           "type": "string",
-          "minLength": 1,
-          "description": "Repository URL. Required for type git|fetchcontent."
+          "minLength": 1
         },
         "ref": { "$ref": "#/definitions/git_ref" },
-        "tag": { "$ref": "#/definitions/git_ref" },
-        "path": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Checkout path (project-root-relative). Required for type submodule."
-        }
+        "tag": { "$ref": "#/definitions/git_ref" }
       },
-      "allOf": [
-        {
-          "if": { "properties": { "type": { "enum": ["git", "fetchcontent"] } } },
-          "then": {
-            "required": ["type", "url"],
-            "oneOf": [
-              { "required": ["ref"], "not": { "required": ["tag"] } },
-              { "required": ["tag"], "not": { "required": ["ref"] } }
-            ]
-          }
-        },
-        {
-          "if": { "properties": { "type": { "const": "submodule" } } },
-          "then": { "required": ["type", "path"] }
-        }
+      "oneOf": [
+        { "required": ["ref"], "not": { "required": ["tag"] } },
+        { "required": ["tag"], "not": { "required": ["ref"] } }
       ]
     },
     "system_package_entry": {
@@ -92,41 +73,14 @@
       "properties": {
         "package": {
           "type": "string",
-          "minLength": 1,
-          "description": "Name passed to find_package()."
+          "minLength": 1
         },
-        "version": {
-          "type": "string",
-          "description": "Minimum version requested from find_package()."
-        },
+        "version": { "type": "string" },
         "components": {
           "type": "array",
-          "items": { "type": "string", "minLength": 1 },
-          "description": "Components requested from find_package()."
+          "items": { "type": "string", "minLength": 1 }
         },
-        "fallback": {
-          "type": "object",
-          "required": ["type", "url"],
-          "additionalProperties": false,
-          "description": "Used when find_package() fails: obtained like a fetched entry.",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": ["git", "fetchcontent"]
-            },
-            "url": { "type": "string", "minLength": 1 },
-            "ref": { "$ref": "#/definitions/git_ref" },
-            "tag": { "$ref": "#/definitions/git_ref" }
-          },
-          "allOf": [
-            {
-              "oneOf": [
-                { "required": ["ref"], "not": { "required": ["tag"] } },
-                { "required": ["tag"], "not": { "required": ["ref"] } }
-              ]
-            }
-          ]
-        }
+        "fallback": { "$ref": "#/definitions/fetched_entry" }
       }
     }
   }
