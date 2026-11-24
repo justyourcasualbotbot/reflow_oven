@@ -89,3 +89,27 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/gates/phase_0_gate.md
 - commit: main (pushed to origin)
 - notes: reconciled specs (incl. ws-workspaces org model); hardened ws-error/ws-bus/ws-hal-stm32f7 (216 MHz PLL w/ bit-29 RMW, TIM2 64-bit timebase, USARTv2 ICR ORE clear, fpv5-sp-d16, heap link ban) and published v0.1.0 to ws-base-libs; published ws-workspaces/stm32 v0.1.0 and ws-tools; removed libs/base/ workshop copies; installed /etc/udev/rules.d/49-stlink.rules for ST-Link/V2-1 PID 3752.
+
+## P1.S1.T1 — KiCad feasibility spike
+- date: 2026-11-24
+- outcome: done
+- tests: kicad/kicad:8.0 (kicad-cli 8.0.9) ERC 0 violations, BOM CSV, netlist, SVG, PDF on tmp/kicad_spike/spike.kicad_sch (zero Python, no C++ wrapper needed)
+- handoff: hardware/notes/kicad_spike.md
+- commit: main
+- notes: project-local sym-lib-table + reflow_oven.kicad_sym required for 0-warning containerized ERC; S-expression files contain no ;; comments.
+
+## P1.S1.T2 — power chain design
+- date: 2026-11-24
+- outcome: done-with-notes (awaiting lead H3 desk-review sign-off in hardware/safety/hazard_analysis.md §5 before S1.2 energising)
+- tests: kicad-cli 8.0.9 ERC 0 violations on hardware/schematics/power_chain.kicad_sch; machine-generated hardware/bom/power_chain_bom.csv (19 rows); all 13 ws-docs datasheets verified (TO_COLLECT.md COMPLETE)
+- handoff: hardware/safety/hazard_analysis.md
+- commit: main
+- notes: H3 primary (J1/F1/U1 D2410PG/K1 thermal cut-out/J2 heater/PS1 PMT-12V35W2BA, 4.0 kVAC isolation) + H2 LM2596TV-ADJG buck (R1=1.00k, R2=3.09k -> 5.03V to DISCO JP2 with JP1=5V ext).
+
+## P1.S1.T3 — control-side design
+- date: 2026-11-24
+- outcome: done
+- tests: kicad-cli 8.0.9 ERC 0 violations on hardware/schematics/control_side.kicad_sch; machine-generated hardware/bom/control_side_bom.csv (14 rows); netlist connectivity verified; hardware/wiring/pin_map.md fully verified against UM1907 Rev 8 + DS10916 Rev 5 + RM0385 (schematic freeze gate passed)
+- handoff: hardware/wiring/breadboard_wiring.md
+- commit: main
+- notes: SAFETY FIX — rejected draft PB4 (NJTRST has internal pull-up ON at reset per RM0385 §7.4.4); promoted PI2 (Arduino D8, CN7.1, Hi-Z at reset) + R2=10k pull-down for fail-safe default-OFF SSR drive.
