@@ -24,11 +24,16 @@
 
 #include <app_cfg.h>
 #include <board.h>
+#include <max31855.h>
+#include <reflow_events.h>
+#include <safety_monitor.h>
+#include <temp_sampling.h>
 #include <user_api.h>
 #include <ws/bus/bus.h>
 #include <ws/error/error.h>
 #include <ws/hal/stm32f7/gpio.h>
 #include <ws/hal/stm32f7/rcc.h>
+#include <ws/hal/stm32f7/spi.h>
 #include <ws/hal/stm32f7/timebase.h>
 #include <ws/hal/stm32f7/uart.h>
 
@@ -93,6 +98,263 @@ static ws_queue_t s_q_logger;
 static ws_queue_t s_q_display;
 static ws_uart_t s_sim_uart1;
 static bool s_booted = false;
+
+/* Phase 2 live sensing + safety simulation harness (real max31855 + temp_sampling +
+ * safety_monitor). */
+static ws_bus_t s_p2_bus;
+static ws_queue_t s_p2_obs_queue;
+WS_BUS_QUEUE_STORAGE(s_p2_obs_store, 16u, 32u);
+static ws_temp_sampling_t s_p2_temp;
+static ws_safety_monitor_t s_p2_safety;
+
+static const ws_bus_cfg_t k_p2_bus_cfg = {
+    .max_subscribers = 4u,
+    .now_us = ws_board_time_us,
+};
+
+static void s_p2_force_ssr_off(void *ctx)
+{
+    (void)ctx;
+    ws_board_ssr_set(false);
+}
+
+static uint32_t s_p2_pack_frame(int32_t tc_quarters, int32_t int_sixteenths, uint8_t fault_bits)
+{
+    const uint32_t u14 = ((uint32_t)tc_quarters) & 0x3FFFu;
+    const uint32_t u12 = ((uint32_t)int_sixteenths) & 0x0FFFu;
+    const uint32_t fault_summary = ((fault_bits & 0x07u) != 0u) ? (1u << 16) : 0u;
+    return (u14 << 18) | fault_summary | (u12 << 4) | (uint32_t)(fault_bits & 0x07u);
+}
+
+static void s_p2_queue_spi_frame(uint32_t frame)
+{
+    const uint8_t b[4] = {
+        (uint8_t)(frame >> 24),
+        (uint8_t)(frame >> 16),
+        (uint8_t)(frame >> 8),
+        (uint8_t)frame,
+    };
+    ws_spi_fake_queue_rx(WS_SPI_2, b, sizeof(b));
+}
+
+static void s_p2_init(void)
+{
+    s_p2_bus = (ws_bus_t){ 0 };
+    s_p2_obs_queue = (ws_queue_t){ 0 };
+    (void)ws_bus_init(&s_p2_bus, &k_p2_bus_cfg);
+
+    const ws_queue_cfg_t obs_cfg = {
+        .depth = 16u,
+        .payload_size = 32u,
+        .overflow = WS_OVERFLOW_DROP_OLDEST,
+        .filters = NULL,
+        .filter_count = 0u,
+        .storage = &s_p2_obs_store,
+    };
+    (void)ws_bus_subscribe(&s_p2_bus, &obs_cfg, &s_p2_obs_queue);
+
+    const ws_temp_sampling_cfg_t tcfg = {
+        .bus = &s_p2_bus,
+        .now_us = ws_board_time_us,
+        .reader = ws_max31855_hw_read,
+        .reader_ctx = NULL,
+        .sample_period_ms = WS_CFG_TEMP_SAMPLE_PERIOD_MS,
+        .filter_window = 1u,
+        .cal_offset_centi_c = 0,
+        .max_step_centi_c = 0,
+    };
+    const ws_safety_cfg_t scfg = {
+        .bus = &s_p2_bus,
+        .now_us = ws_board_time_us,
+        .force_output_off = s_p2_force_ssr_off,
+        .force_output_off_ctx = NULL,
+        .max_temp_centi_c = WS_CFG_SAFETY_MAX_TEMP_CENTI_C,
+        .max_runaway_slope_centi_c_per_min = WS_CFG_SAFETY_RUNAWAY_CENTI_C_PER_MIN,
+        .runaway_window_ms = WS_CFG_SAFETY_RUNAWAY_WINDOW_MS,
+        .sensor_stale_timeout_ms = WS_CFG_SAFETY_STALE_TIMEOUT_MS,
+        .output_timeout_ms = WS_CFG_SAFETY_OUTPUT_TIMEOUT_MS,
+    };
+    (void)ws_temp_sampling_setup(&s_p2_temp, &tcfg);
+    (void)ws_safety_monitor_setup(&s_p2_safety, &scfg);
+    (void)s_p2_temp.vtable->initialize(&s_p2_temp, NULL, NULL);
+    (void)s_p2_safety.vtable->initialize(&s_p2_safety, NULL, NULL);
+    (void)s_p2_temp.vtable->start(&s_p2_temp);
+    (void)s_p2_safety.vtable->start(&s_p2_safety);
+
+    /* Drain startup HealthChanged events. */
+    ws_msg_header_t h = { 0 };
+    uint8_t dummy[32];
+    uint16_t l = 0u;
+    while (WS_OK(ws_bus_receive(&s_p2_obs_queue, &h, dummy, sizeof(dummy), &l))) {
+    }
+}
+
+static void s_p2_print_events(void)
+{
+    ws_msg_header_t hdr = { 0 };
+    uint8_t buf[32];
+    uint16_t len = 0u;
+    while (WS_OK(ws_bus_receive(&s_p2_obs_queue, &hdr, buf, sizeof(buf), &len))) {
+        if (hdr.type == NULL) {
+            continue;
+        }
+        if (strcmp(hdr.type, WS_EVT_TEMPERATURE_SAMPLED) == 0 &&
+            len == (uint16_t)sizeof(ws_temp_sample_msg_t)) {
+            ws_temp_sample_msg_t m = { 0 };
+            (void)ws_copy_bytes(&m, sizeof(m), buf, sizeof(m));
+            printf("    [BUS] TemperatureSampled: tc=%.2f C cjc=%.2f C validity=%u t=%u ms\n",
+                   (double)m.temp_centi_c / 100.0, (double)m.internal_centi_c / 100.0,
+                   (unsigned)m.validity, (unsigned)m.sample_time_ms);
+        } else if (strcmp(hdr.type, WS_EVT_FAULT_RAISED) == 0 &&
+                   len == (uint16_t)sizeof(ws_fault_event_t)) {
+            ws_fault_event_t e = { 0 };
+            (void)ws_copy_bytes(&e, sizeof(e), buf, sizeof(e));
+            printf("    [BUS] FaultRaised: code=%s severity=%s requires_reset=%s detail=%d\n",
+                   ws_fault_code_str((ws_fault_code_t)e.fault_code),
+                   ws_severity_str((ws_severity_t)e.severity), e.requires_reset ? "YES" : "no",
+                   (int)e.detail_value);
+        } else if (strcmp(hdr.type, WS_EVT_FAULT_CLEARED) == 0 &&
+                   len == (uint16_t)sizeof(ws_fault_event_t)) {
+            ws_fault_event_t e = { 0 };
+            (void)ws_copy_bytes(&e, sizeof(e), buf, sizeof(e));
+            printf("    [BUS] FaultCleared: code=%s cid=%" PRIu32 " actor_role=%u\n",
+                   ws_fault_code_str((ws_fault_code_t)e.fault_code), hdr.correlation_id,
+                   (unsigned)e.actor.role);
+        }
+    }
+    printf("    [SAFE] output_allowed=%s  PI2_SSR=%s  active_fault_mask=0x%04X\n",
+           ws_safety_monitor_is_output_allowed(&s_p2_safety) ? "YES" : "NO",
+           ws_board_ssr_is_on() ? "ON" : "OFF",
+           (unsigned)ws_safety_monitor_active_mask(&s_p2_safety));
+}
+
+static void s_cmd_sensor(const char *arg)
+{
+    if (arg == NULL) {
+        printf("  usage: sensor <temp_c | open | short_gnd | short_vcc | noise | spi_err>\n");
+        return;
+    }
+    ws_timebase_fake_advance_us(UINT64_C(100000));
+    if (strcmp(arg, "open") == 0) {
+        s_p2_queue_spi_frame(s_p2_pack_frame(0, 400, WS_MAX31855_FLAG_OC));
+    } else if (strcmp(arg, "short_gnd") == 0) {
+        s_p2_queue_spi_frame(s_p2_pack_frame(0, 400, WS_MAX31855_FLAG_SCG));
+    } else if (strcmp(arg, "short_vcc") == 0) {
+        s_p2_queue_spi_frame(s_p2_pack_frame(0, 400, WS_MAX31855_FLAG_SCV));
+    } else if (strcmp(arg, "noise") == 0) {
+        s_p2_queue_spi_frame(0xFFFFFFFFu);
+    } else if (strcmp(arg, "spi_err") == 0) {
+        ws_spi_fake_set_timeout(WS_SPI_2, true);
+    } else {
+        const double tc_c = strtod(arg, NULL);
+        const int32_t quarters = (int32_t)(tc_c * 4.0);
+        s_p2_queue_spi_frame(s_p2_pack_frame(quarters, 400, 0u));
+    }
+    (void)ws_temp_sampling_step(&s_p2_temp, NULL);
+    ws_spi_fake_set_timeout(WS_SPI_2, false);
+    (void)ws_safety_monitor_step(&s_p2_safety);
+    s_p2_print_events();
+}
+
+static void s_cmd_heater(const char *arg)
+{
+    if (arg == NULL) {
+        printf("  usage: heater <on|off>\n");
+        return;
+    }
+    const bool on = (strcmp(arg, "on") == 0);
+    const ws_heater_window_msg_t msg = {
+        .output_commanded_on = on ? 1u : 0u,
+        .duty_percent = on ? 80u : 0u,
+        .window_ms = 2000u,
+        .update_time_ms = (ws_time_ms_t)(ws_board_time_us() / UINT64_C(1000)),
+    };
+    const ws_msg_header_t hdr = {
+        .type = WS_EVT_HEATER_WINDOW_UPDATED,
+        .source = "sim_oven_control",
+        .timestamp_us = 0u,
+        .correlation_id = 0u,
+        .expects_response = false,
+    };
+    if (on && ws_safety_monitor_is_output_allowed(&s_p2_safety)) {
+        ws_board_ssr_set(true);
+    } else if (!on) {
+        ws_board_ssr_set(false);
+    }
+    (void)ws_bus_publish(&s_p2_bus, &hdr, &msg, (uint16_t)sizeof(msg));
+    (void)ws_safety_monitor_step(&s_p2_safety);
+    s_p2_print_events();
+}
+
+static void s_cmd_fault_action(bool is_reset)
+{
+    const ws_fault_cmd_t cmd = {
+        .fault_code = (uint16_t)WS_FAULT_NONE,
+        .actor = { .role = (uint8_t)(is_reset ? WS_ROLE_ADMIN : WS_ROLE_OPERATOR),
+                   .account_id = 1u },
+    };
+    const ws_msg_header_t hdr = {
+        .type = is_reset ? WS_CMD_RESET_FAULT : WS_CMD_CLEAR_FAULT,
+        .source = "sim_operator",
+        .timestamp_us = 0u,
+        .correlation_id = ws_bus_next_correlation(&s_p2_bus),
+        .expects_response = true,
+    };
+    (void)ws_bus_publish(&s_p2_bus, &hdr, &cmd, (uint16_t)sizeof(cmd));
+    (void)ws_safety_monitor_step(&s_p2_safety);
+    s_p2_print_events();
+}
+
+static void s_print_banner(const char *title);
+
+static void s_run_phase2_demo(void)
+{
+    s_print_banner(
+        "SCENARIO 7: Phase 2 Sensing & Safety (MAX31855 -> temp_sampling -> safety F1-F5)");
+    s_p2_init();
+
+    printf("  [F1] Normal room temp (25.00 C) -> heater ON -> open thermocouple -> PI2 SSR OFF:\n");
+    s_cmd_sensor("25.0");
+    s_cmd_heater("on");
+    s_cmd_sensor("open");
+    printf("  Attempt ClearFault while still OPEN (must stay tripped):\n");
+    s_cmd_fault_action(false);
+    printf("  Reconnect thermocouple (25.50 C) -> ClearFault succeeds:\n");
+    s_cmd_sensor("25.5");
+    s_cmd_fault_action(false);
+
+    printf("\n  [F2] Sensor stale (advance 1000 ms without sampling) -> SENSOR_STALE + PI2 OFF:\n");
+    s_cmd_heater("on");
+    ws_timebase_fake_advance_us(UINT64_C(1000000));
+    (void)ws_safety_monitor_step(&s_p2_safety);
+    s_p2_print_events();
+    s_cmd_sensor("26.0");
+    s_cmd_fault_action(false);
+
+    printf("\n  [F3] Runaway slope while heating (+6.0 C / 1 s = 360 C/min > 240 C/min):\n");
+    s_cmd_heater("on");
+    s_cmd_sensor("50.0");
+    ws_timebase_fake_advance_us(UINT64_C(900000));
+    s_cmd_sensor("56.0");
+    printf("  Plain ClearFault refused for latched runaway; explicit ResetFault clears:\n");
+    s_cmd_fault_action(false);
+    s_cmd_fault_action(true);
+
+    printf("\n  [F4] Overtemp (285.00 C > 280.00 C) -> OVERTEMP + PI2 OFF; cools to 240 C:\n");
+    s_cmd_heater("on");
+    s_cmd_sensor("285.0");
+    s_cmd_sensor("240.0");
+    s_cmd_fault_action(false);
+
+    printf("\n  [F5] Control loop stall (heater ON, no window refresh for 5000 ms) -> "
+           "OUTPUT_TIMEOUT:\n");
+    s_cmd_heater("on");
+    for (int i = 0; i < 10; ++i) {
+        ws_timebase_fake_advance_us(UINT64_C(400000));
+        s_cmd_sensor("120.0");
+    }
+    s_cmd_fault_action(false);
+}
 
 typedef struct {
     const char *name;
@@ -234,6 +496,8 @@ static const char *s_board_code_str(ws_board_err_t code)
         return "WS_BOARD_CONSOLE_INIT_FAILED";
     case WS_BOARD_CONSOLE_WRITE_FAILED:
         return "WS_BOARD_CONSOLE_WRITE_FAILED";
+    case WS_BOARD_SSR_INIT_FAILED:
+        return "WS_BOARD_SSR_INIT_FAILED";
     default:
         return "WS_BOARD_UNKNOWN";
     }
@@ -368,6 +632,7 @@ static void s_sim_boot(void)
     ws_gpio_fake_reset();
     ws_timebase_fake_reset();
     ws_uart_fake_reset();
+    ws_spi_fake_reset();
 
     printf("  Starting firmware via ws_app_start(\"config/firmware/app_cfg.h\")...\n");
     printf("  (live stdout from board_init.c follows):\n  > ");
@@ -425,6 +690,8 @@ static void s_sim_boot(void)
     (void)ws_bus_subscribe(&s_sim_bus, &cfg_display, &s_q_display);
     (void)ws_bus_register_command(&s_sim_bus, "StartRun", &s_q_control);
     (void)ws_bus_register_command(&s_sim_bus, "AbortRun", &s_q_control);
+
+    s_p2_init();
 
     s_booted = true;
     s_drain_uart_capture("boot banner");
@@ -730,6 +997,8 @@ static void s_run_demo(void)
     printf("\n");
     s_cmd_recover("app");
 
+    s_run_phase2_demo();
+
     printf("\n[reflow_sim] Guided walkthrough complete. Inspect outputs above.\n");
 }
 
@@ -750,7 +1019,13 @@ static void s_print_help(void)
     printf("  fault <name>             Inject fault: uart_stall | uart_ore | uart_rx_err |\n");
     printf("                           bad_clock | dup_cmd | bad_start | double_start | panic\n");
     printf("  recover <uart_stall|app> Recover from injected fault and verify normal operation\n");
-    printf("  demo                     Run all 6 guided human-inspection scenarios\n");
+    printf("  sensor <C|open|short_gnd|short_vcc|noise|spi_err>\n");
+    printf("                           Inject MAX31855 SPI2 frame -> temp_sampling -> safety\n");
+    printf("  heater <on|off>          Simulate HeaterWindowUpdated + PI2 SSR state\n");
+    printf("  clear_fault              Send ClearFault command (operator role)\n");
+    printf("  reset_fault              Send explicit ResetFault command (admin role, F3)\n");
+    printf("  p2demo                   Run Phase 2 F1-F5 sensing & safety walkthrough\n");
+    printf("  demo                     Run all 7 guided human-inspection scenarios\n");
     printf("  help | quit              Show this help / exit simulator\n\n");
 }
 
@@ -877,6 +1152,16 @@ int main(int argc, char **argv)
             s_cmd_fault(s_next_token(&cur));
         } else if (strcmp(cmd, "recover") == 0) {
             s_cmd_recover(s_next_token(&cur));
+        } else if (strcmp(cmd, "sensor") == 0) {
+            s_cmd_sensor(s_next_token(&cur));
+        } else if (strcmp(cmd, "heater") == 0) {
+            s_cmd_heater(s_next_token(&cur));
+        } else if (strcmp(cmd, "clear_fault") == 0) {
+            s_cmd_fault_action(false);
+        } else if (strcmp(cmd, "reset_fault") == 0) {
+            s_cmd_fault_action(true);
+        } else if (strcmp(cmd, "p2demo") == 0) {
+            s_run_phase2_demo();
         } else if (strcmp(cmd, "demo") == 0) {
             s_run_demo();
         } else {

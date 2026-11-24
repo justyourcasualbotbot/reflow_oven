@@ -73,7 +73,9 @@ static void s_raise_fault(ws_safety_monitor_t *sys, ws_fault_code_t code, bool r
         return;
     }
 
-    /* Always enforce hardware-safe output OFF on every trip condition. */
+    /* Always enforce hardware-safe output OFF and clear heating state on every trip. */
+    sys->heater_commanded_on = false;
+    sys->slope_base_valid = false;
     s_force_off(sys);
 
     if ((sys->active_fault_mask & bit) != 0u) {

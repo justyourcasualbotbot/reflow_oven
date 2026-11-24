@@ -85,3 +85,51 @@ Run `scripts/test.sh --sim` (interactive) or `scripts/test.sh --sim-demo` (full 
   4. Press the black RESET button on the board.
 - **What to expect:** `reflow_oven: hello world` prints cleanly once per reset with no garbled characters (confirming 25 MHz HSE bypass → 216 MHz PLL → 108 MHz APB2 → exact 115200 BRR).
 - **How to break it:** Press RESET repeatedly during output and disconnect/reconnect the USB terminal; output resumes cleanly on the next reset with no stuck boot state.
+
+---
+
+## Phase 2 — Sensing & Safety Simulation (Run BEFORE Bench Bring-Up)
+
+Run `scripts/test.sh --sim-demo` (Scenario 7) or interactive `scripts/test.sh --sim` (type `p2demo`, or use `sensor`, `heater`, `clear_fault`, `reset_fault`).
+
+### S2-SIM-1: F1 Open / Short / Noise Thermocouple Trip & Clear Semantics
+- **How to run:**
+  1. `sensor 25.0` then `heater on` → confirm `PI2_SSR=ON`, `output_allowed=YES`.
+  2. `sensor open` (or `sensor short_gnd`, `sensor short_vcc`, `sensor noise`, `sensor spi_err`).
+- **What to expect:** `TemperatureSampled` reports non-zero fault validity; `FaultRaised` fires with `SENSOR_OPEN` (or matching F1 code); `PI2_SSR` drops immediately to `OFF` and `output_allowed=NO`.
+- **How to break it:** Run `clear_fault` while the sensor is still open → verify fault stays active and `FaultCleared` is **not** emitted. Then run `sensor 25.5` followed by `clear_fault` → verify `FaultCleared` fires with correlation ID and `output_allowed=YES`.
+
+### S2-SIM-2: F2 Sensor Staleness Watchdog
+- **How to run:** `heater on`, then `tick 1000` (advances clock 1 s without sampling), then trigger a safety step (`p2demo` exercises this automatically).
+- **What to expect:** `FaultRaised(SENSOR_STALE)` fires and `PI2_SSR` forces `OFF`.
+- **How to break it:** `clear_fault` stays refused until a fresh valid `sensor <temp>` arrives.
+
+### S2-SIM-3: F3 Thermal Runaway Slope & Explicit Reset
+- **How to run:** `heater on`, `sensor 50.0`, `tick 900`, `sensor 56.0` (+6.0 °C in 1.0 s = 360 °C/min > 240 °C/min limit).
+- **What to expect:** `FaultRaised(RUNAWAY_DETECTED, requires_reset=YES, detail=36000)` fires and `PI2_SSR` forces `OFF`.
+- **How to break it:** Run `clear_fault` → **refused** (latched runaway cannot be cleared with a normal acknowledge). Run `reset_fault` → `FaultCleared(RUNAWAY_DETECTED)` fires with `actor_role=2` (Admin) and restores `output_allowed=YES`.
+
+### S2-SIM-4: F4 Overtemp & F5 Control-Loop Stall (`OUTPUT_TIMEOUT`)
+- **How to run:**
+  - F4: `heater on`, `sensor 285.0` (> 280.0 °C limit) → `OVERTEMP`, `PI2_SSR=OFF`.
+  - F5: `heater on`, keep feeding `sensor 120.0` every 500 ms for 5 s without refreshing `heater on` → `OUTPUT_TIMEOUT`, `PI2_SSR=OFF`.
+- **How to break it:** For F4, attempt `clear_fault` while still > 280 °C → refused until `sensor 240.0` arrives.
+
+---
+
+## Phase 2 — Bench Verification (Gate-4 Checklist Row #1 — Run AFTER P1.S2.T1 Wiring Passes)
+
+Full step-by-step measurement table lives in `hardware/notes/bringup_sensing.md`.
+
+### P2-BENCH-1: Live Room Temperature & Warm Response (`P2.S2.T3`)
+- **How to run:**
+  1. Ensure `P1.S2.T1` breadboard wiring checks pass (3.3 V MAX31855 rail verified, never 5 V!).
+  2. Flash firmware: `scripts/build.sh target-debug && scripts/flash.sh target-debug`.
+  3. Open console: `scripts/monitor.sh` (115200 8N1).
+  4. Observe `sensing: t=... tc=...C cjc=...C state=VALID faults=0x0000 ssr=OFF` at 1 Hz.
+  5. Pinch the K-type probe tip between thumb and forefinger for 10–15 s.
+- **What to expect:** Room-temperature reading matches ambient within ±3 °C (`state=VALID`, `faults=0x0000`), and touching the tip visibly raises `tc=` toward ~30–35 °C within seconds.
+
+### P2-BENCH-2: Open-Thermocouple Fault Trip & SSR Hold-Off (`P2.S3.T2` & Gate-4 Row #1)
+- **How to break it:** While monitoring `scripts/monitor.sh` (with multimeter on `PI2` / `CN7.1`), disconnect one K-type lead from the MAX31855 screw terminal.
+- **What to expect:** Within 100 ms, `state=OPEN` and `faults=0x0002` (`SENSOR_OPEN`) appear on VCP, `ssr=OFF`, and `PI2` measures `0.0 V` (held OFF). Reconnecting the thermocouple restores `state=VALID` (fault remains latched until cleared).

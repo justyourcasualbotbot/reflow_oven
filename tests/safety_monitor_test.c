@@ -267,6 +267,8 @@ static void test_f2_sensor_stale_trips_and_recovers(void)
     TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
     TEST_ASSERT_FALSE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
     TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+    TEST_ASSERT_FALSE(s_safety.heater_commanded_on);
+    TEST_ASSERT_FALSE(s_safety.slope_base_valid);
 }
 
 /* F3: temperature slope > runaway limit while heating -> RUNAWAY_DETECTED, requires ResetFault. */

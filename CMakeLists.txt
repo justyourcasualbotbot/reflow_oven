@@ -152,13 +152,34 @@ else()
         unity)
     add_test(NAME safety_monitor_test COMMAND safety_monitor_test)
 
+    add_executable(sensing_safety_integration_test
+        tests/sensing_safety_integration_test.c)
+    target_include_directories(sensing_safety_integration_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
+        "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
+    target_link_libraries(sensing_safety_integration_test PRIVATE
+        reflow_core
+        reflow_drivers
+        ws_board
+        ws-bus-embedded-c
+        ws-hal-stm32f7-embedded-c
+        unity)
+    add_test(NAME sensing_safety_integration_test COMMAND sensing_safety_integration_test)
+
     add_executable(reflow_sim
         tests/sim/phase0_sim.c)
     target_include_directories(reflow_sim PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
-        "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware")
+        "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
     target_link_libraries(reflow_sim PRIVATE
         reflow_core
+        reflow_drivers
         ws_board
         ws-bus-embedded-c
         ws-hal-stm32f7-embedded-c)
