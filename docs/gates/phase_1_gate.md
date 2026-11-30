@@ -16,14 +16,21 @@
 
 ## 2. Your Current Task: `P1.S2.T1` — Staged Breadboard Build & Verification Runbook
 
+> [!TIP]
+> **Single-Workbook Bench Flow (Recommended — Zero File Switching):**
+> Open the all-in-one workbook **[`hardware/safety/bench_bringup_workbook.md`](../../hardware/safety/bench_bringup_workbook.md)** alongside the printable schematic for your current stage below. It combines every wiring table, component pinout, unpowered check, powered check, expected output, measurement fill-in box, and sign-off block for **Stages 1–4 (`P1.S2.T1`)**, optional **Stage 4B (`P2.S2.T3`)**, and **Stage 5 (`P1.S2.T2` H3 mains)** in one file:
+> - **Stage 1 (12 V rail only):** [`stage1_12v_rail.pdf`](../../hardware/schematics/bringup/render/stage1_12v_rail.pdf) · [`stage1_12v_rail.svg`](../../hardware/schematics/bringup/render/stage1_12v_rail.svg) · [`stage1_12v_rail.kicad_sch`](../../hardware/schematics/bringup/stage1_12v_rail.kicad_sch)
+> - **Stage 2 (LM2596 5.03 V buck unloaded):** [`stage2_5v_buck.pdf`](../../hardware/schematics/bringup/render/stage2_5v_buck.pdf) · [`stage2_5v_buck.svg`](../../hardware/schematics/bringup/render/stage2_5v_buck.svg) · [`stage2_5v_buck.kicad_sch`](../../hardware/schematics/bringup/stage2_5v_buck.kicad_sch)
+> - **Stage 3 (DISCO + BC547B SSR driver):** [`stage3_disco_ssr.pdf`](../../hardware/schematics/bringup/render/stage3_disco_ssr.pdf) · [`stage3_disco_ssr.svg`](../../hardware/schematics/bringup/render/stage3_disco_ssr.svg) · [`stage3_disco_ssr.kicad_sch`](../../hardware/schematics/bringup/stage3_disco_ssr.kicad_sch)
+> - **Stage 4 / 4B (MAX31855K 3.3 V + Phase 2 live test):** [`stage4_max31855.pdf`](../../hardware/schematics/bringup/render/stage4_max31855.pdf) · [`stage4_max31855.svg`](../../hardware/schematics/bringup/render/stage4_max31855.svg) · [`stage4_max31855.kicad_sch`](../../hardware/schematics/bringup/stage4_max31855.kicad_sch)
+> - **Stage 5 (`P1.S2.T2` H3 240 VAC oven mains):** [`stage5_h3_oven.pdf`](../../hardware/schematics/bringup/render/stage5_h3_oven.pdf) · [`stage5_h3_oven.svg`](../../hardware/schematics/bringup/render/stage5_h3_oven.svg) · [`stage5_h3_oven.kicad_sch`](../../hardware/schematics/bringup/stage5_h3_oven.kicad_sch)
+
 > [!IMPORTANT]
 > **Do NOT wire everything up first before testing.** Build and verify in the **4 explicit stages** below — power rails before loads (`hardware_tech_spec.md` §6). That guarantees a wiring mistake on the 12 V → 5 V buck cannot damage the STM32F746G-DISCO, and a 5 V vs 3.3 V mistake cannot destroy the MAX31855.
 >
 > **Do NOT connect H3 mains or the oven during `P1.S2.T1`.** Leave `breadboard_wiring.md` **§2 (Part A — H3 Mains)** and `D2410PG` AC terminals `1` and `2` completely unconnected.
 
-Use these two files side-by-side at the bench:
-- **Wiring reference:** `hardware/wiring/breadboard_wiring.md`
-- **Measurement log (fill in every box as you go):** `hardware/safety/verification_record_power.md` (start by filling in **§0 Bench Environment & Instruments Used** and ticking `hazard_analysis.md §5 desk review signed: [x] YES`).
+*(Legacy split files remain intact if preferred: `hardware/wiring/breadboard_wiring.md` + `hardware/safety/verification_record_power.md`.)*
 
 ---
 

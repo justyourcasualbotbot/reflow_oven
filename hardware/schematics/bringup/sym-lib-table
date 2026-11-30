@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "reflow")(type "KiCad")(uri "${KIPRJMOD}/../reflow_oven.kicad_sym")(options "")(descr "Self-contained project symbols for reflow_oven bringup schematics"))
+)
