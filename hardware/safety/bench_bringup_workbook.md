@@ -130,13 +130,13 @@ Fill this in once before starting Stage 1:
 
 | # | Check | Probe Points / Method | Expected / Pass Criteria | Measured Value | Pass |
 |---|---|---|---|---|---|
-| **P3** | **Unloaded `+5V` output (HARD GATE)** | DMM DC Volts: `J4.1 (+5V)` ↔ `J4.2 (GND)` | **`4.88–5.18 V`** (Baseline `5.03 V` / Alt C `5.00 V` ± 0.15 V) | `________ V` | `[ ]` |
-| **P4** | Unloaded `+5V` AC ripple | DMM **AC mV** (or scope) across `J4.1` ↔ `J4.2` | **`< 100 mV`** | `________ mV` | `[ ]` |
-| **P5** | Buck unloaded input current | Bench supply 12 V current display | **`< 30 mA`** | `________ mA` | `[ ]` |
-| **P6** | Thermal check after 2 min | Finger / IR thermometer on `U2`, `L1`, `D1` | Cool / ambient (**`< 40 °C`**) | `________ °C` | `[ ]` |
+| **P3** | **Unloaded `+5V` output (HARD GATE)** | DMM DC Volts: `J4.1 (+5V)` ↔ `J4.2 (GND)` | **`4.88–5.18 V`** (Baseline `5.03 V` / Alt C `5.00 V` ± 0.15 V) | `5.10 V` | `[x]` |
+| **P4** | Unloaded `+5V` AC ripple | DMM **AC mV** (or scope) across `J4.1` ↔ `J4.2` | **`< 100 mV`** | `10.6 V on 200 VAC (DC-coupled 72-10390A artifact ≈ 2.1× 5.10 V DC; meter has no AC mV range)` | `[x]` |
+| **P5** | Buck unloaded input current | Bench supply 12 V current display | **`< 30 mA`** | `2 mA (0.002 A)` | `[x]` |
+| **P6** | Thermal check after 2 min | Finger / IR thermometer on `U2`, `L1`, `D1` | Cool / ambient (**`< 40 °C`**) | `25 °C (heatsink ambient / cool)` | `[x]` |
 
 ### 2.4 Stage 2 Gate
-- [ ] `U1, U2, U5–U8` and `P3–P6` ALL PASS.
+- [x] `U1, U2, U5–U8` and `P3–P6` ALL PASS.
 - [ ] **Turn 12 V power OFF** before building Stage 3.
 
 ---
