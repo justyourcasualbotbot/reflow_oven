@@ -10,7 +10,7 @@
     (rev "1.0")
     (company "reflow_oven")
     (comment 1 "Alt Option C: R1=1.5k, R2=1.8k+1.8k+1.0k (4.6k)")
-    (comment 2 "C1=100uF/35V, C4 omitted. GATE P3: 4.88-5.18 V")
+    (comment 2 "C1=100uF/35V, D1=1N5822, C4 DNP. P3: 4.88-5.18V")
   )
 
   (lib_symbols
@@ -107,7 +107,7 @@
   )
 
   (text "STAGE 2 ALT (OPTION C): LM2596 5.00 V BUCK — ALL-SERIES DIVIDER (DISCO DISCONNECTED!)" (at 22.86 22.86 0) (effects (font (size 2.032 2.032) bold) (justify left)) (uuid "42c00000-0000-4000-8000-000000000002"))
-  (text "UNPOWERED FIRST (12 V OFF): U1 (+12V>1k), U2 (+5V>1k, ~6.1k), U5 (R1=1.50k / R2_tot=4.60k), U6 (ON/OFF<1R), U7 (D1 K on SW), U8 (C1/C2 - on GND)" (at 22.86 30.48 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "42c00000-0000-4000-8000-000000000003"))
+  (text "UNPOWERED FIRST (12 V OFF): U1 (+12V>1k), U2 (+5V>1k, ~5.5-6.1k), U5 (R1~1.5k / R2~4.6k), U6 (<1R), U7 (1N5822 K on SW), U8 (- on GND)" (at 22.86 30.48 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "42c00000-0000-4000-8000-000000000003"))
   (text "POWERED (12 V @ 0.5 A LIMIT): P3 (J4 = 5.00 V +/- 0.15 V, 4.88-5.18 V HARD GATE!), P4 (<100 mV), P5 (<30 mA), P6 (<40 C)" (at 22.86 36.83 0) (effects (font (size 1.27 1.27) bold) (justify left)) (uuid "42c00000-0000-4000-8000-000000000004"))
   (text "U2 TO-220-5 front face, leads down: 1=VIN  2=OUT  3=GND  4=FB  5=ON/OFF" (at 71.12 152.4 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "42c00000-0000-4000-8000-000000000005"))
   (text "KEEP J4 UNCONNECTED — DO NOT ATTACH DISCO UNTIL P3 PASSES!" (at 177.8 152.4 0) (effects (font (size 1.27 1.27) bold) (justify left)) (uuid "42c00000-0000-4000-8000-000000000006"))
@@ -243,7 +243,7 @@
   (symbol (lib_id "reflow:D_Schottky") (at 132.08 101.6 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no)
     (uuid "42c00000-0000-4000-8000-000000000313")
     (property "Reference" "D1" (at 134.62 100.33 0) (effects (font (size 1.27 1.27)) (justify left)))
-    (property "Value" "1N5824_K_UP" (at 134.62 102.87 0) (effects (font (size 1.27 1.27)) (justify left)))
+    (property "Value" "1N5822_3A_40V" (at 134.62 102.87 0) (effects (font (size 1.27 1.27)) (justify left)))
     (property "Footprint" "" (at 132.08 101.6 0) (effects (font (size 1.27 1.27)) hide))
     (property "Datasheet" "~" (at 132.08 101.6 0) (effects (font (size 1.27 1.27)) hide))
     (pin "1" (uuid "42c00000-0000-4000-8000-000000000314"))

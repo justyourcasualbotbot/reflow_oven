@@ -20,7 +20,7 @@
 |---|---|---|---|---|---|---|
 | **Stage 1** | 12 V supply rail only (open circuit) | H2 (12 V) | [stage1_12v_rail.pdf](../schematics/bringup/render/stage1_12v_rail.pdf) | [stage1_12v_rail.svg](../schematics/bringup/render/stage1_12v_rail.svg) | [stage1_12v_rail.kicad_sch](../schematics/bringup/stage1_12v_rail.kicad_sch) | `P1 = 11.70–12.30 V`, `P2 = 0 mA` |
 | **Stage 2** | LM2596 5.03 V buck **unloaded** (DISCO out) | H2 (12 V → 5 V) | [stage2_5v_buck.pdf](../schematics/bringup/render/stage2_5v_buck.pdf) | [stage2_5v_buck.svg](../schematics/bringup/render/stage2_5v_buck.svg) | [stage2_5v_buck.kicad_sch](../schematics/bringup/stage2_5v_buck.kicad_sch) | **`P3 = 4.88–5.18 V` HARD STOP** |
-| **Stage 2 (Alt C)** | LM2596 5.00 V buck **unloaded** — on-hand parts (`R1=1.5k`, `R2=1.8k+1.8k+1.0k`, `C1=100µF/35V`, `C4` omitted) | H2 (12 V → 5 V) | [stage2_5v_buck_alt_option_c.pdf](../schematics/bringup/render/stage2_5v_buck_alt_option_c.pdf) | [stage2_5v_buck_alt_option_c.svg](../schematics/bringup/render/stage2_5v_buck_alt_option_c.svg) | [stage2_5v_buck_alt_option_c.kicad_sch](../schematics/bringup/stage2_5v_buck_alt_option_c.kicad_sch) | **`P3 = 4.88–5.18 V` HARD STOP** |
+| **Stage 2 (Alt C)** | LM2596 5.00 V buck **unloaded** — on-hand parts (`R1=1.5k`, `R2=1.8k+1.8k+1.0k`, `C1=100µF/35V`, `D1=1N5822 3A/40V`, `C4` omitted) | H2 (12 V → 5 V) | [stage2_5v_buck_alt_option_c.pdf](../schematics/bringup/render/stage2_5v_buck_alt_option_c.pdf) | [stage2_5v_buck_alt_option_c.svg](../schematics/bringup/render/stage2_5v_buck_alt_option_c.svg) | [stage2_5v_buck_alt_option_c.kicad_sch](../schematics/bringup/stage2_5v_buck_alt_option_c.kicad_sch) | **`P3 = 4.88–5.18 V` HARD STOP** |
 | **Stage 3** | STM32F746G-DISCO (`5V ext`) + BC547B SSR driver (no MAX31855, no mains) | H2 / H1 | [stage3_disco_ssr.pdf](../schematics/bringup/render/stage3_disco_ssr.pdf) | [stage3_disco_ssr.svg](../schematics/bringup/render/stage3_disco_ssr.svg) | [stage3_disco_ssr.kicad_sch](../schematics/bringup/stage3_disco_ssr.kicad_sch) | **`P8 = 3.20–3.40 V`**, `F1–F5` PASS |
 | **Stage 4** | MAX31855K breakout (**3.3 V ONLY**) + `P1.S2.T1` sign-off | H1 (3.3 V) | [stage4_max31855.pdf](../schematics/bringup/render/stage4_max31855.pdf) | [stage4_max31855.svg](../schematics/bringup/render/stage4_max31855.svg) | [stage4_max31855.kicad_sch](../schematics/bringup/stage4_max31855.kicad_sch) | **`U4 > 100 kΩ`**, `F6` PASS, `P1.S2.T1` signed |
 | **Stage 4B** *(opt.)* | Phase 2 live thermocouple & F1/F2 fault bring-up (`P2.S2.T3`, zero mains) | H1 (3.3 V) | [stage4_max31855.pdf](../schematics/bringup/render/stage4_max31855.pdf) | [stage4_max31855.svg](../schematics/bringup/render/stage4_max31855.svg) | [stage4_max31855.kicad_sch](../schematics/bringup/stage4_max31855.kicad_sch) | `B1–B5` PASS, `P2.S2.T3` signed |
@@ -72,15 +72,17 @@ Fill this in once before starting Stage 1:
 
 ---
 
-# STAGE 2 — LM2596TV-ADJG 5.03 V Buck (UNLOADED — DISCO Disconnected!)
+# STAGE 2 — LM2596TV-ADJG 5.0 V Buck (UNLOADED — DISCO Disconnected!)
 
 **Open Schematic (Baseline):** [stage2_5v_buck.pdf](../schematics/bringup/render/stage2_5v_buck.pdf) · [stage2_5v_buck.svg](../schematics/bringup/render/stage2_5v_buck.svg)
 **Open Schematic (Alt Option C — On-Hand Parts):** [stage2_5v_buck_alt_option_c.pdf](../schematics/bringup/render/stage2_5v_buck_alt_option_c.pdf) · [stage2_5v_buck_alt_option_c.svg](../schematics/bringup/render/stage2_5v_buck_alt_option_c.svg)
 
-> [!TIP]
-> **Alternative Config — Option C (`stage2_5v_buck_alt_option_c`):** If building from on-hand parts instead of `R1=1.00 kΩ` / `R2=3.09 kΩ` / `C1=470 µF` / `C4=10 nF`, use **`C1 = 100 µF / 35 V`**, **omit `C4`** (not required at 5 V per LM2596 datasheet), **`R1 = 1.5 kΩ`** (`FB`→`GND`), and **`R2 = 1.8 kΩ + 1.8 kΩ + 1.0 kΩ` in series (`4.60 kΩ` total, `+5V`→`FB`)** → $V_{\text{OUT}} = 1.23 \times (1 + 4.60/1.50) = 5.002\,\text{V}$. For **`U5`**, verify `R1 = 1.50 kΩ` and `R2_total = 4.60 kΩ` (`U2` total divider `≈ 6.10 kΩ > 1 kΩ`). All other checks (`U1, U2, U6–U8` and `P3–P6`) stay identical!
+**Config built (tick one):** `[ ] Baseline (5.03 V)` / `[ ] Alt Option C (5.00 V — on-hand parts)`
 
-**Goal:** Prove the buck regulates cleanly to **`5.03 V ± 0.15 V`** before ever connecting the STM32F746G-DISCO.
+> [!TIP]
+> **Alternative Config — Option C (`stage2_5v_buck_alt_option_c`):** Approved on-hand parts build using **`C1 = 100 µF / 35 V`**, **`D1 = STMicroelectronics 1N5822` (3 A / 40 V Schottky)**, **`C4` omitted (`DNP`, not required at 5 V per LM2596 datasheet)**, **`R1 = 1.5 kΩ`** (`FB`→`GND`), and **`R2 = 1.8 kΩ + 1.8 kΩ + 1.0 kΩ` in series (`4.60 kΩ` nominal, `+5V`→`FB`)** → $V_{\text{OUT}} = 1.23 \times (1 + 4.60/1.50) = 5.002\,\text{V}$. Note: with 5% resistors measured in-circuit (parallel leakage through `U2`/`D1`), `U2` typically reads `~5.5–6.1 kΩ` and `U5` reads `R1 ≈ 1.40–1.55 kΩ` / `R2 ≈ 4.20–4.75 kΩ`.
+
+**Goal:** Prove the buck regulates cleanly inside **`4.88–5.18 V`** (Baseline `5.03 V` / Alt Option C `5.00 V`) before ever connecting the STM32F746G-DISCO.
 
 ### 2.1 Component Pinout & Wiring (12 V Power OFF)
 
@@ -88,23 +90,25 @@ Fill this in once before starting Stage 1:
 
 | Pin | Name | Connects To |
 |---|---|---|
-| **1** | `VIN` | `+12V` + `C1` (`470 µF / 25 V`) `+` lead |
-| **2** | `OUT` | `SW_NODE` → `D1` (`1N5824`) **banded Cathode (`K`)** + `L1` (`47 µH / 3 A`) pin 1 |
+| **1** | `VIN` | `+12V` + `C1` (`470 µF / 25 V` — or **Alt C:** `100 µF / 35 V`) `+` lead |
+| **2** | `OUT` | `SW_NODE` → `D1` (`1N5824` — or **Alt C:** `STM 1N5822 3 A / 40 V`) **banded Cathode (`K`)** + `L1` (`47 µH / 3 A`) pin 1 |
 | **3** | `GND` | `STAR_GND` (keep `C1-`, `D1` Anode, `U2.3`, `C2-`, `R1` bottom tight together) |
-| **4** | `FB` | `FB_5V` → junction of `R2 (3.09 kΩ 1%)`, `C4 (10 nF)`, and `R1 (1.00 kΩ 1%)` |
+| **4** | `FB` | `FB_5V` → **Baseline:** `R2 (3.09 kΩ)` + `C4 (10 nF)` + `R1 (1.00 kΩ)` · **Alt C:** `R2A+R2B+R2C (1.8k+1.8k+1.0k)` + `R1 (1.5 kΩ)` *(no `C4`)* |
 | **5** | `ON/OFF` | Strapped directly to `U2.3 (GND)` *(always enabled per LM2596 datasheet p. 8)* |
 
 **Point-to-Point Wiring Table (keep switching loop `C1–U2–D1–L1–C2` short with ≥ 22 AWG solid wire):**
 
 | Net | From | To | Wire Color | Notes |
 |---|---|---|---|---|
-| `+12V` | `J1.1` (12 V rail) | `C1.1 (+)` & `U2.1 (VIN)` | Red | `C1` negative stripe strictly on `GND` |
+| `+12V` | `J1.1` (12 V rail) | `C1.1 (+)` & `U2.1 (VIN)` | Red | `C1` (`470 µF/25 V` or **Alt C:** `100 µF/35 V`) negative stripe strictly on `GND` |
 | `STAR_GND` | `J1.2` (GND rail) | `C1.2 (-)`, `U2.3 (GND)`, `U2.5 (ON/OFF)`, `D1.2 (Anode)`, `C2.2 (-)`, `C3.2`, `R1.2`, `J4.2` | Black | Single tight star-ground bus |
-| `SW_NODE` | `U2.2 (OUT)` | `D1.1` (`1N5824` **banded Cathode**) & `L1.1` (`47 µH / 3 A`) | Yellow | Short, thick lead (high-di/dt node) |
-| `+5V` | `L1.2` (`47 µH`) | `C2.1 (+ 220 µF/16V)`, `C3.1 (100 nF)`, `R2.1 (3.09 kΩ 1%)`, `C4.1 (10 nF)`, `J4.1` (**OPEN test point**) | Orange | **Leave `J4` UNCONNECTED — do NOT attach DISCO yet!** |
-| `FB_5V` | `U2.4 (FB)` | `R2.2 (3.09 kΩ)`, `C4.2 (10 nF)`, `R1.1 (1.00 kΩ 1%)` | White | Route away from `L1` and `SW_NODE` |
+| `SW_NODE` | `U2.2 (OUT)` | `D1.1` (`1N5824` or **Alt C:** `1N5822` **banded Cathode**) & `L1.1` (`47 µH / 3 A`) | Yellow | Short, thick lead (high-di/dt node) |
+| `+5V` | `L1.2` (`47 µH`) | `C2.1 (+ 220 µF/16V)`, `C3.1 (100 nF)`, **Baseline:** `R2.1 (3.09 kΩ)` + `C4.1 (10 nF)` / **Alt C:** `R2A.1 (1.8 kΩ)` (top of `1.8k+1.8k+1.0k` series chain), `J4.1` (**OPEN test point**) | Orange | **Leave `J4` UNCONNECTED — do NOT attach DISCO yet!** |
+| `FB_5V` | `U2.4 (FB)` | **Baseline:** `R2.2`, `C4.2`, `R1.1 (1.00 kΩ)` · **Alt C:** `R2C.2` (bottom of `1.8k+1.8k+1.0k`), `R1.1 (1.5 kΩ)` | White | Route away from `L1` and `SW_NODE` |
 
-*Output voltage check formula:* $V_{\text{OUT}} = 1.23\,\text{V} \times \left(1 + \frac{R_2}{R_1}\right) = 1.23 \times \left(1 + \frac{3.09}{1.00}\right) = 5.03\,\text{V}$.
+*Output voltage check formula:*
+- **Baseline:** $V_{\text{OUT}} = 1.23 \times \left(1 + \frac{3.09}{1.00}\right) = 5.03\,\text{V}$
+- **Alt Option C:** $V_{\text{OUT}} = 1.23 \times \left(1 + \frac{1.8 + 1.8 + 1.0}{1.5}\right) = 1.23 \times \left(1 + \frac{4.60}{1.50}\right) = 5.002\,\text{V}$
 
 ### 2.2 Unpowered Checks FIRST (12 V OFF, DMM on Ω / Diode Mode)
 
@@ -113,20 +117,20 @@ Fill this in once before starting Stage 1:
 | # | Check | Probe Points | Expected / Pass Criteria | Measured Value | Pass |
 |---|---|---|---|---|---|
 | **U1** | `+12V` ↔ `GND` resistance | `C1.1 (+)` ↔ `C1.2 (-)` | **`> 1 kΩ`** (rises as `C1` charges; no dead short) | `________ Ω` | `[ ]` |
-| **U2** | `+5V` ↔ `GND` resistance | `J4.1 (+5V)` ↔ `J4.2 (GND)` | **`> 1 kΩ`** (no short; divider `R1+R2 = 4.09 kΩ`) | `________ Ω` | `[ ]` |
-| **U5** | Feedback divider resistors | `R1` (`FB`↔`GND`) / `R2` (`+5V`↔`FB`) | **`R1 = 1.00 kΩ ± 2%`**, **`R2 = 3.09 kΩ ± 2%`** | `R1=____ / R2=____` | `[ ]` |
+| **U2** | `+5V` ↔ `GND` resistance | `J4.1 (+5V)` ↔ `J4.2 (GND)` | **`> 1 kΩ`** (no short; **Baseline:** `~4.09 kΩ`; **Alt C:** `~5.5–6.1 kΩ` in-circuit) | `________ Ω` | `[ ]` |
+| **U5** | Feedback divider resistors | `R1` (`FB`↔`GND`) / `R2` (`+5V`↔`FB`) | **Baseline:** `R1 = 1.00 kΩ ± 2%`, `R2 = 3.09 kΩ ± 2%` · **Alt C:** `R1 ≈ 1.40–1.55 kΩ`, `R2 ≈ 4.20–4.75 kΩ` *(in-circuit; check ratio `R2/R1 ≈ 2.97–3.21`)* | `R1=____ / R2=____` | `[ ]` |
 | **U6** | `ON/OFF` strapped to `GND` | `U2.5 (ON/OFF)` ↔ `U2.3 (GND)` | **`< 1 Ω`** | `________ Ω` | `[ ]` |
-| **U7** | Catch diode `D1` (`1N5824`) polarity | DMM **diode mode**: Red on `GND` → Black on `SW_NODE` | **`0.15–0.45 V`** forward; reverse **`OL`** *(silver band on `U2.2 OUT`)* | `Fwd=____ V / Rev=____` | `[ ]` |
-| **U8** | Bulk cap polarity (`C1` 470 µF, `C2` 220 µF) | Visual check of `-` stripe on both electrolytics | Striped `-` leads strictly on `GND` | `Verified visually` | `[ ]` |
+| **U7** | Catch diode `D1` (`1N5824` / **Alt C:** `1N5822`) polarity | DMM **diode mode**: Red on `GND` → Black on `SW_NODE` | **`0.15–0.45 V`** forward; reverse **`OL`** *(silver band on `U2.2 OUT`)* | `Fwd=____ V / Rev=____` | `[ ]` |
+| **U8** | Bulk cap polarity (`C1` `470 µF` / **Alt C:** `100 µF`, `C2` `220 µF`) | Visual check of `-` stripe on both electrolytics | Striped `-` leads strictly on `GND` | `Verified visually` | `[ ]` |
 
 ### 2.3 Powered Checks (12.0 V @ `0.5 A` Limit ON — `J4` STILL UNCONNECTED!)
 
 > [!CAUTION]
-> **`P3` IS A HARD STOP GATE:** `J4.1 (+5V)` to `J4.2 (GND)` **MUST** measure inside **`4.88–5.18 V`** (`5.03 V ± 0.15 V`). If it reads outside this window (e.g., 12 V pass-through or > 5.25 V), **STOP IMMEDIATELY**, turn power OFF, and check `R1`/`R2`/`FB`/`D1` wiring before ever connecting the STM32F746G-DISCO.
+> **`P3` IS A HARD STOP GATE:** `J4.1 (+5V)` to `J4.2 (GND)` **MUST** measure inside **`4.88–5.18 V`** (Baseline `5.03 V` / Alt C `5.00 V` ± `0.15 V`). If it reads outside this window (e.g., 12 V pass-through or > 5.25 V), **STOP IMMEDIATELY**, turn power OFF, and check `R1`/`R2`/`FB`/`D1` wiring before ever connecting the STM32F746G-DISCO.
 
 | # | Check | Probe Points / Method | Expected / Pass Criteria | Measured Value | Pass |
 |---|---|---|---|---|---|
-| **P3** | **Unloaded `+5V` output (HARD GATE)** | DMM DC Volts: `J4.1 (+5V)` ↔ `J4.2 (GND)` | **`4.88–5.18 V`** (`5.03 V ± 0.15 V`) | `________ V` | `[ ]` |
+| **P3** | **Unloaded `+5V` output (HARD GATE)** | DMM DC Volts: `J4.1 (+5V)` ↔ `J4.2 (GND)` | **`4.88–5.18 V`** (Baseline `5.03 V` / Alt C `5.00 V` ± 0.15 V) | `________ V` | `[ ]` |
 | **P4** | Unloaded `+5V` AC ripple | DMM **AC mV** (or scope) across `J4.1` ↔ `J4.2` | **`< 100 mV`** | `________ mV` | `[ ]` |
 | **P5** | Buck unloaded input current | Bench supply 12 V current display | **`< 30 mA`** | `________ mA` | `[ ]` |
 | **P6** | Thermal check after 2 min | Finger / IR thermometer on `U2`, `L1`, `D1` | Cool / ambient (**`< 40 °C`**) | `________ °C` | `[ ]` |
