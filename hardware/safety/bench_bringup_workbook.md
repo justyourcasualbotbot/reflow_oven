@@ -20,6 +20,7 @@
 |---|---|---|---|---|---|---|
 | **Stage 1** | 12 V supply rail only (open circuit) | H2 (12 V) | [stage1_12v_rail.pdf](../schematics/bringup/render/stage1_12v_rail.pdf) | [stage1_12v_rail.svg](../schematics/bringup/render/stage1_12v_rail.svg) | [stage1_12v_rail.kicad_sch](../schematics/bringup/stage1_12v_rail.kicad_sch) | `P1 = 11.70–12.30 V`, `P2 = 0 mA` |
 | **Stage 2** | LM2596 5.03 V buck **unloaded** (DISCO out) | H2 (12 V → 5 V) | [stage2_5v_buck.pdf](../schematics/bringup/render/stage2_5v_buck.pdf) | [stage2_5v_buck.svg](../schematics/bringup/render/stage2_5v_buck.svg) | [stage2_5v_buck.kicad_sch](../schematics/bringup/stage2_5v_buck.kicad_sch) | **`P3 = 4.88–5.18 V` HARD STOP** |
+| **Stage 2 (Alt C)** | LM2596 5.00 V buck **unloaded** — on-hand parts (`R1=1.5k`, `R2=1.8k+1.8k+1.0k`, `C1=100µF/35V`, `C4` omitted) | H2 (12 V → 5 V) | [stage2_5v_buck_alt_option_c.pdf](../schematics/bringup/render/stage2_5v_buck_alt_option_c.pdf) | [stage2_5v_buck_alt_option_c.svg](../schematics/bringup/render/stage2_5v_buck_alt_option_c.svg) | [stage2_5v_buck_alt_option_c.kicad_sch](../schematics/bringup/stage2_5v_buck_alt_option_c.kicad_sch) | **`P3 = 4.88–5.18 V` HARD STOP** |
 | **Stage 3** | STM32F746G-DISCO (`5V ext`) + BC547B SSR driver (no MAX31855, no mains) | H2 / H1 | [stage3_disco_ssr.pdf](../schematics/bringup/render/stage3_disco_ssr.pdf) | [stage3_disco_ssr.svg](../schematics/bringup/render/stage3_disco_ssr.svg) | [stage3_disco_ssr.kicad_sch](../schematics/bringup/stage3_disco_ssr.kicad_sch) | **`P8 = 3.20–3.40 V`**, `F1–F5` PASS |
 | **Stage 4** | MAX31855K breakout (**3.3 V ONLY**) + `P1.S2.T1` sign-off | H1 (3.3 V) | [stage4_max31855.pdf](../schematics/bringup/render/stage4_max31855.pdf) | [stage4_max31855.svg](../schematics/bringup/render/stage4_max31855.svg) | [stage4_max31855.kicad_sch](../schematics/bringup/stage4_max31855.kicad_sch) | **`U4 > 100 kΩ`**, `F6` PASS, `P1.S2.T1` signed |
 | **Stage 4B** *(opt.)* | Phase 2 live thermocouple & F1/F2 fault bring-up (`P2.S2.T3`, zero mains) | H1 (3.3 V) | [stage4_max31855.pdf](../schematics/bringup/render/stage4_max31855.pdf) | [stage4_max31855.svg](../schematics/bringup/render/stage4_max31855.svg) | [stage4_max31855.kicad_sch](../schematics/bringup/stage4_max31855.kicad_sch) | `B1–B5` PASS, `P2.S2.T3` signed |
@@ -73,7 +74,11 @@ Fill this in once before starting Stage 1:
 
 # STAGE 2 — LM2596TV-ADJG 5.03 V Buck (UNLOADED — DISCO Disconnected!)
 
-**Open Schematic:** [stage2_5v_buck.pdf](../schematics/bringup/render/stage2_5v_buck.pdf) · [stage2_5v_buck.svg](../schematics/bringup/render/stage2_5v_buck.svg)
+**Open Schematic (Baseline):** [stage2_5v_buck.pdf](../schematics/bringup/render/stage2_5v_buck.pdf) · [stage2_5v_buck.svg](../schematics/bringup/render/stage2_5v_buck.svg)
+**Open Schematic (Alt Option C — On-Hand Parts):** [stage2_5v_buck_alt_option_c.pdf](../schematics/bringup/render/stage2_5v_buck_alt_option_c.pdf) · [stage2_5v_buck_alt_option_c.svg](../schematics/bringup/render/stage2_5v_buck_alt_option_c.svg)
+
+> [!TIP]
+> **Alternative Config — Option C (`stage2_5v_buck_alt_option_c`):** If building from on-hand parts instead of `R1=1.00 kΩ` / `R2=3.09 kΩ` / `C1=470 µF` / `C4=10 nF`, use **`C1 = 100 µF / 35 V`**, **omit `C4`** (not required at 5 V per LM2596 datasheet), **`R1 = 1.5 kΩ`** (`FB`→`GND`), and **`R2 = 1.8 kΩ + 1.8 kΩ + 1.0 kΩ` in series (`4.60 kΩ` total, `+5V`→`FB`)** → $V_{\text{OUT}} = 1.23 \times (1 + 4.60/1.50) = 5.002\,\text{V}$. For **`U5`**, verify `R1 = 1.50 kΩ` and `R2_total = 4.60 kΩ` (`U2` total divider `≈ 6.10 kΩ > 1 kΩ`). All other checks (`U1, U2, U6–U8` and `P3–P6`) stay identical!
 
 **Goal:** Prove the buck regulates cleanly to **`5.03 V ± 0.15 V`** before ever connecting the STM32F746G-DISCO.
 
