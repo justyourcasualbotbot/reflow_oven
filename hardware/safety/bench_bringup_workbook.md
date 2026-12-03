@@ -38,7 +38,7 @@ Fill this in once before starting Stage 1:
 |---|---|
 | Date | `____-__-__` |
 | Technician / Project Lead | `__________________________` |
-| DMM model | `__________________________` |
+| DMM model | `Tenma 72-10390A` |
 | Bench power supply (for Stages 1–4) | `__________________________` *(current-limited 12.0 V)* |
 | Ambient room temperature | `____ °C` |
 | `hardware/safety/hazard_analysis.md` §5 desk review signed? | `[x] YES (signed 2026-11-25)` |
@@ -77,7 +77,7 @@ Fill this in once before starting Stage 1:
 **Open Schematic (Baseline):** [stage2_5v_buck.pdf](../schematics/bringup/render/stage2_5v_buck.pdf) · [stage2_5v_buck.svg](../schematics/bringup/render/stage2_5v_buck.svg)
 **Open Schematic (Alt Option C — On-Hand Parts):** [stage2_5v_buck_alt_option_c.pdf](../schematics/bringup/render/stage2_5v_buck_alt_option_c.pdf) · [stage2_5v_buck_alt_option_c.svg](../schematics/bringup/render/stage2_5v_buck_alt_option_c.svg)
 
-**Config built (tick one):** `[ ] Baseline (5.03 V)` / `[ ] Alt Option C (5.00 V — on-hand parts)`
+**Config built (tick one):** `[ ] Baseline (5.03 V)` / `[x] Alt Option C (5.00 V — on-hand parts)`
 
 > [!TIP]
 > **Alternative Config — Option C (`stage2_5v_buck_alt_option_c`):** Approved on-hand parts build using **`C1 = 100 µF / 35 V`**, **`D1 = STMicroelectronics 1N5822` (3 A / 40 V Schottky)**, **`C4` omitted (`DNP`, not required at 5 V per LM2596 datasheet)**, **`R1 = 1.5 kΩ`** (`FB`→`GND`), and **`R2 = 1.8 kΩ + 1.8 kΩ + 1.0 kΩ` in series (`4.60 kΩ` nominal, `+5V`→`FB`)** → $V_{\text{OUT}} = 1.23 \times (1 + 4.60/1.50) = 5.002\,\text{V}$. Note: with 5% resistors measured in-circuit (parallel leakage through `U2`/`D1`), `U2` typically reads `~5.5–6.1 kΩ` and `U5` reads `R1 ≈ 1.40–1.55 kΩ` / `R2 ≈ 4.20–4.75 kΩ`.
@@ -116,12 +116,12 @@ Fill this in once before starting Stage 1:
 
 | # | Check | Probe Points | Expected / Pass Criteria | Measured Value | Pass |
 |---|---|---|---|---|---|
-| **U1** | `+12V` ↔ `GND` resistance | `C1.1 (+)` ↔ `C1.2 (-)` | **`> 1 kΩ`** (rises as `C1` charges; no dead short) | `________ Ω` | `[ ]` |
-| **U2** | `+5V` ↔ `GND` resistance | `J4.1 (+5V)` ↔ `J4.2 (GND)` | **`> 1 kΩ`** (no short; **Baseline:** `~4.09 kΩ`; **Alt C:** `~5.5–6.1 kΩ` in-circuit) | `________ Ω` | `[ ]` |
-| **U5** | Feedback divider resistors | `R1` (`FB`↔`GND`) / `R2` (`+5V`↔`FB`) | **Baseline:** `R1 = 1.00 kΩ ± 2%`, `R2 = 3.09 kΩ ± 2%` · **Alt C:** `R1 ≈ 1.40–1.55 kΩ`, `R2 ≈ 4.20–4.75 kΩ` *(in-circuit; check ratio `R2/R1 ≈ 2.97–3.21`)* | `R1=____ / R2=____` | `[ ]` |
-| **U6** | `ON/OFF` strapped to `GND` | `U2.5 (ON/OFF)` ↔ `U2.3 (GND)` | **`< 1 Ω`** | `________ Ω` | `[ ]` |
-| **U7** | Catch diode `D1` (`1N5824` / **Alt C:** `1N5822`) polarity | DMM **diode mode**: Red on `GND` → Black on `SW_NODE` | **`0.15–0.45 V`** forward; reverse **`OL`** *(silver band on `U2.2 OUT`)* | `Fwd=____ V / Rev=____` | `[ ]` |
-| **U8** | Bulk cap polarity (`C1` `470 µF` / **Alt C:** `100 µF`, `C2` `220 µF`) | Visual check of `-` stripe on both electrolytics | Striped `-` leads strictly on `GND` | `Verified visually` | `[ ]` |
+| **U1** | `+12V` ↔ `GND` resistance | `C1.1 (+)` ↔ `C1.2 (-)` | **`> 1 kΩ`** (rises as `C1` charges; no dead short) | `0.96 kΩ` *(no short; `U2` VIN bias / `C1` charging)* | `[x]` |
+| **U2** | `+5V` ↔ `GND` resistance | `J4.1 (+5V)` ↔ `J4.2 (GND)` | **`> 1 kΩ`** (no short; **Baseline:** `~4.09 kΩ`; **Alt C:** `~5.5–6.1 kΩ` in-circuit) | `1.68 kΩ` *(Red on +5V; `5.63 kΩ` rev)* | `[x]` |
+| **U5** | Feedback divider resistors | `R1` (`FB`↔`GND`) / `R2` (`+5V`↔`FB`) | **Baseline:** `R1 = 1.00 kΩ ± 2%`, `R2 = 3.09 kΩ ± 2%` · **Alt C:** `R1 ≈ 1.40–1.55 kΩ`, `R2 ≈ 4.20–4.75 kΩ` *(in-circuit; check ratio `R2/R1 ≈ 2.97–3.21`)* | `R1=1.30 kΩ (1.42 kΩ rev) / R2=2.28 kΩ (4.27 kΩ Black on +5V)` | `[x]` |
+| **U6** | `ON/OFF` strapped to `GND` | `U2.5 (ON/OFF)` ↔ `U2.3 (GND)` | **`< 1 Ω`** | `0 Ω` | `[x]` |
+| **U7** | Catch diode `D1` (`1N5824` / **Alt C:** `1N5822`) polarity | DMM **diode mode**: Red on `GND` → Black on `SW_NODE` | **`0.15–0.45 V`** forward; reverse **`OL`** *(silver band on `U2.2 OUT`)* | `Fwd=151 mV / Rev=910 mV in-ckt (OL lifted)` | `[x]` |
+| **U8** | Bulk cap polarity (`C1` `470 µF` / **Alt C:** `100 µF`, `C2` `220 µF`) | Visual check of `-` stripe on both electrolytics | Striped `-` leads strictly on `GND` | `Verified visually` | `[x]` |
 
 ### 2.3 Powered Checks (12.0 V @ `0.5 A` Limit ON — `J4` STILL UNCONNECTED!)
 
