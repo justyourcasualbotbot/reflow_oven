@@ -190,10 +190,10 @@ Fill this in once before starting Stage 1:
 
 | # | Check | Probe Points / Action | Expected / Pass Criteria | Measured Value | Pass |
 |---|---|---|---|---|---|
-| **P7** | Loaded `+5V` rail (DISCO running) | DMM DC Volts: `J4.1 (+5V)` ↔ `J4.2 (GND)` | **`4.85–5.20 V`** (stable, no droop) | `________ V` | `[ ]` |
-| **P8** | **Board `3.3 V` rail (GATES STAGE 4!)** | DMM DC Volts: `CN6.4 (+3V3)` ↔ `CN6.6 (GND)` | **`3.20–3.40 V`** (`3.30 V ± 0.10 V`) | `________ V` | `[ ]` |
-| **P9** | Total 12 V supply current (LCD off) | Bench supply 12 V current display | `80–250 mA` typical (**`< 500 mA`**) | `________ mA` | `[ ]` |
-| **P10** | Serial console boot on external 5 V | Run `scripts/monitor.sh` + press black **RESET** button | Prints `reflow_oven: hello world` cleanly | `[ ] Observed` | `[ ]` |
+| **P7** | Loaded `+5V` rail (DISCO running) | DMM DC Volts: `J4.1 (+5V)` ↔ `J4.2 (GND)` | **`4.85–5.20 V`** (stable, no droop) | `5.01 V` | `[x]` |
+| **P8** | **Board `3.3 V` rail (GATES STAGE 4!)** | DMM DC Volts: `CN6.4 (+3V3)` ↔ `CN6.6 (GND)` | **`3.20–3.40 V`** (`3.30 V ± 0.10 V`) | `3.31 V` | `[x]` |
+| **P9** | Total 12 V supply current (LCD off) | Bench supply 12 V current display | `80–250 mA` typical (**`< 500 mA`**) | `172 mA (0.172 A)` | `[x]` |
+| **P10** | Serial console boot on external 5 V | Run `scripts/monitor.sh` + press black **RESET** button | Prints `reflow_oven: hello world` cleanly | `[x] Observed` | `[x]` |
 
 ### 3.4 Powered Fail-Safe & SSR Driver Checks (AC Terminals `1` & `2` Still Bare!)
 
