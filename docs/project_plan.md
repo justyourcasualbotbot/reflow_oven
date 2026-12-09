@@ -335,17 +335,20 @@
 - **Tests:** mock wireless endpoint Catch2 + Vitest tests for auth failure, mid-run drop + reconnect state resync, and parity with USB transport.
 - **Depends:** P4.S2.T2, P5.S2.T1.
 
-**P5.S2.T3 — Safety-gated wireless STM32 flashing via ESP32-S3 (defense-in-depth: SW + physical switch)**
-- **Deliverable:** wireless firmware update path so the STM32 can be re-flashed in-place inside the oven enclosure without removing the board for USB ST-Link. **Mandatory 4-way safety interlock (ratified 2026-12-10 — ALL four required before entering flash mode):**
+**P5.S2.T3 — Safety-gated wireless STM32 flashing via ESP32-S3 (defense-in-depth: SW + physical RUN/FLASH switch)**
+- **Deliverable:** wireless firmware update path so the STM32 can be re-flashed in-place inside the oven enclosure without removing the board for USB ST-Link. **Mandatory 4-way mutual-exclusion safety interlock (ratified 2026-12-10):**
   1. Oven controller strictly **`IDLE`** (no active reflow run),
   2. **`SSR = OFF`** (forced LOW and held off throughout flashing),
   3. **Authenticated** LAN flash command (shared token/PIN), **AND**
-  4. **Physical intent switch/button active** at the oven (e.g., dedicated physical Service/Flash-Enable toggle switch or held physical `B1` button on Nucleo — proving explicit human presence so no remote client or agent can ever re-flash without physical permission).
+  4. **Physical `RUN / FLASH` intent switch** at the oven — **mutually exclusive**:
+     - Switch = **`FLASH` (ON):** flashing allowed (with interlocks 1–3); **`StartRun` / heating is strictly REFUSED** (`FLASH_MODE_ACTIVE`).
+     - Switch = **`RUN` (OFF):** reflow runs allowed; **wireless flashing is strictly REFUSED**.
+     - **Dev vs Live staging:** implement all 4 checks in code from day one, with a config/build gate (`WS_CFG_FLASH_SWITCH_ENFORCE = 0` allowed only during bench dummy-load dev in `S5.1–S5.3` so the first 3 interlocks govern bench iteration; **must be enabled `= 1` and proven in `P5.S4.T1` `R6` BEFORE energizing H3 mains in `P5.S4.T2`**!).
   Must also resolve the STM32F7 `AN2606` constraint (`USART6` `PG14`/`PG9` is **not** an ST ROM bootloader UART) by ratifying one of two transports before coding:
-  - **Option A (Recommended on `NUCLEO-F767ZI`):** small STM32 Flash IAP bootloader (first Flash sector, CRC32-verified image header + rollback/stay-in-boot fallback) speaking over `USART6` (`PG14`/`PG9`), reading the physical Flash-Enable switch/button GPIO + `IDLE` + `SSR=OFF` + auth before jumping to bootloader — zero solder-bridge mods and zero ESP32 boot-glitch reset risk on `NRST`.
-  - **Option B (`AN3155` ST ROM bootloader):** route ESP32 to `USART3` (`PB10`/`PB11`) or `USART1` (`PA9`/`PA10`) + open-drain `NRST` + `BOOT0` **physically disconnected by the enclosure Flash-Enable switch** when OFF, while still requiring STM32 `IDLE` + `SSR=OFF` + LAN auth in software before the ESP32 asserts the bootloader sequence.
+  - **Option A (Recommended on `NUCLEO-F767ZI`):** small STM32 Flash IAP bootloader (first Flash sector, CRC32-verified image header + rollback/stay-in-boot fallback) speaking over `USART6` (`PG14`/`PG9`), reading the physical `RUN/FLASH` switch GPIO + `IDLE` + `SSR=OFF` + auth before jumping to bootloader — zero solder-bridge mods and zero ESP32 boot-glitch reset risk on `NRST`.
+  - **Option B (`AN3155` ST ROM bootloader):** route ESP32 to `USART3` (`PB10`/`PB11`) or `USART1` (`PA9`/`PA10`) + open-drain `NRST` + `BOOT0` **physically disconnected by the enclosure `RUN/FLASH` switch** when in `RUN` position, while still requiring STM32 `IDLE` + `SSR=OFF` + LAN auth in software before the ESP32 asserts the bootloader sequence.
 - **Outputs:** `bootloader/**` (if Option A) or `esp32_bridge/src/stm32_flasher.*`, `docs/wireless_flashing.md`, server/CLI flash trigger, host & on-target tests.
-- **Tests:** corrupted/truncated image rejected cleanly without bricking; flash refused when **any** of the 4 interlocks is unmet (active run, SSR active, unauthenticated, or physical switch OFF); full wireless re-flash + boot-verify round-trip passes on bench `NUCLEO-F767ZI` with ST-Link USB disconnected.
+- **Tests:** corrupted/truncated image rejected cleanly without bricking; flash refused when **any** of the 4 interlocks is unmet (active run, SSR active, unauthenticated, or switch in `RUN` with enforcement ON); **`StartRun` refused when switch is in `FLASH` position**; full wireless re-flash + boot-verify round-trip passes on bench `NUCLEO-F767ZI` with ST-Link USB disconnected.
 - **Depends:** P5.S1.T1, P5.S2.T1.
 
 ### S5.3 Live Wireless Bench Verification (Dummy Load + Wireless Re-Flash)
