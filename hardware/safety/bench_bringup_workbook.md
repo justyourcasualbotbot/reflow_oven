@@ -21,9 +21,11 @@
 | **Stage 1** | 12 V supply rail only (open circuit) | H2 (12 V) | [stage1_12v_rail.pdf](../schematics/bringup/render/stage1_12v_rail.pdf) | [stage1_12v_rail.svg](../schematics/bringup/render/stage1_12v_rail.svg) | [stage1_12v_rail.kicad_sch](../schematics/bringup/stage1_12v_rail.kicad_sch) | `P1 = 11.70–12.30 V`, `P2 = 0 mA` |
 | **Stage 2** | LM2596 5.03 V buck **unloaded** (DISCO out) | H2 (12 V → 5 V) | [stage2_5v_buck.pdf](../schematics/bringup/render/stage2_5v_buck.pdf) | [stage2_5v_buck.svg](../schematics/bringup/render/stage2_5v_buck.svg) | [stage2_5v_buck.kicad_sch](../schematics/bringup/stage2_5v_buck.kicad_sch) | **`P3 = 4.88–5.18 V` HARD STOP** |
 | **Stage 2 (Alt C)** | LM2596 5.00 V buck **unloaded** — on-hand parts (`R1=1.5k`, `R2=1.8k+1.8k+1.0k`, `C1=100µF/35V`, `D1=1N5822 3A/40V`, `C4` omitted) | H2 (12 V → 5 V) | [stage2_5v_buck_alt_option_c.pdf](../schematics/bringup/render/stage2_5v_buck_alt_option_c.pdf) | [stage2_5v_buck_alt_option_c.svg](../schematics/bringup/render/stage2_5v_buck_alt_option_c.svg) | [stage2_5v_buck_alt_option_c.kicad_sch](../schematics/bringup/stage2_5v_buck_alt_option_c.kicad_sch) | **`P3 = 4.88–5.18 V` HARD STOP** |
-| **Stage 3** | STM32F746G-DISCO (`5V ext`) + BC547B SSR driver (no MAX31855, no mains) | H2 / H1 | [stage3_disco_ssr.pdf](../schematics/bringup/render/stage3_disco_ssr.pdf) | [stage3_disco_ssr.svg](../schematics/bringup/render/stage3_disco_ssr.svg) | [stage3_disco_ssr.kicad_sch](../schematics/bringup/stage3_disco_ssr.kicad_sch) | **`P8 = 3.20–3.40 V`**, `F1–F5` PASS |
-| **Stage 4** | MAX31855K breakout (**3.3 V ONLY**) + `P1.S2.T1` sign-off | H1 (3.3 V) | [stage4_max31855.pdf](../schematics/bringup/render/stage4_max31855.pdf) | [stage4_max31855.svg](../schematics/bringup/render/stage4_max31855.svg) | [stage4_max31855.kicad_sch](../schematics/bringup/stage4_max31855.kicad_sch) | **`U4 > 100 kΩ`**, `F6` PASS, `P1.S2.T1` signed |
-| **Stage 4B** *(opt.)* | Phase 2 live thermocouple & F1/F2 fault bring-up (`P2.S2.T3`, zero mains) | H1 (3.3 V) | [stage4_max31855.pdf](../schematics/bringup/render/stage4_max31855.pdf) | [stage4_max31855.svg](../schematics/bringup/render/stage4_max31855.svg) | [stage4_max31855.kicad_sch](../schematics/bringup/stage4_max31855.kicad_sch) | `B1–B5` PASS, `P2.S2.T3` signed |
+| **Stage 3** *(DISCO — archived)* | STM32F746G-DISCO (`5V ext`) + BC547B SSR driver *(passed `P7–P10` & `F1–F5`; DISCO #1 then developed `0.085 Ω` 3.3 V short near `U9`)* | H2 / H1 | [stage3_disco_ssr.pdf](../schematics/bringup/render/stage3_disco_ssr.pdf) | [stage3_disco_ssr.svg](../schematics/bringup/render/stage3_disco_ssr.svg) | [stage3_disco_ssr.kicad_sch](../schematics/bringup/stage3_disco_ssr.kicad_sch) | **`P8 = 3.20–3.40 V`**, `F1–F5` PASS |
+| **Stage 3 (Nucleo — ACTIVE)** | **`NUCLEO-F767ZI`** (`JP3=E5V 1–2`, `JP1=OFF`) + existing BC547B SSR driver on `D8/PF12` (no MAX31855, no mains) | H2 / H1 | [stage3_nucleo_ssr.pdf](../schematics/bringup/render/stage3_nucleo_ssr.pdf) | [stage3_nucleo_ssr.svg](../schematics/bringup/render/stage3_nucleo_ssr.svg) | [stage3_nucleo_ssr.kicad_sch](../schematics/bringup/stage3_nucleo_ssr.kicad_sch) | **`N-P8 = 3.20–3.40 V`**, `N-F1–F5` PASS |
+| **Stage 4 (Nucleo — ACTIVE)** | **`NUCLEO-F767ZI`** + MAX31855K breakout (`SPI1` `PA5`/`PA6` + `PD14` CS, **3.3 V ONLY** from `CN8.7`) + `P1.S2.T1` sign-off | H1 (3.3 V) | [stage4_nucleo_max31855.pdf](../schematics/bringup/render/stage4_nucleo_max31855.pdf) | [stage4_nucleo_max31855.svg](../schematics/bringup/render/stage4_nucleo_max31855.svg) | [stage4_nucleo_max31855.kicad_sch](../schematics/bringup/stage4_nucleo_max31855.kicad_sch) | **`N-U4 > 100 kΩ`**, `N-F6` PASS, `P1.S2.T1` signed |
+| **Stage 4B (Nucleo — ACTIVE)** | Phase 2 live thermocouple & F1/F2 fault bring-up (`P2.S2.T3`, `SPI1` + `PF12` SSR + `LD1`/`LD3`, zero mains) | H1 (3.3 V) | [stage4_nucleo_max31855.pdf](../schematics/bringup/render/stage4_nucleo_max31855.pdf) | [stage4_nucleo_max31855.svg](../schematics/bringup/render/stage4_nucleo_max31855.svg) | [stage4_nucleo_max31855.kicad_sch](../schematics/bringup/stage4_nucleo_max31855.kicad_sch) | `B1–B5` PASS, `P2.S2.T3` signed |
+| **Stage 4** *(DISCO — Phase 6)* | STM32F746G-DISCO MAX31855K (`SPI2` `PI1`/`PB14` + `PA8` CS, 3.3 V ONLY) — preserved for Phase 6 replacement DISCO | H1 (3.3 V) | [stage4_max31855.pdf](../schematics/bringup/render/stage4_max31855.pdf) | [stage4_max31855.svg](../schematics/bringup/render/stage4_max31855.svg) | [stage4_max31855.kicad_sch](../schematics/bringup/stage4_max31855.kicad_sch) | Phase 6 re-verification |
 | **Stage 5** | `P1.S2.T2` H3 240 VAC NZ mains & oven modification | **H3 (240 VAC)** | [stage5_h3_oven.pdf](../schematics/bringup/render/stage5_h3_oven.pdf) | [stage5_h3_oven.svg](../schematics/bringup/render/stage5_h3_oven.svg) | [stage5_h3_oven.kicad_sch](../schematics/bringup/stage5_h3_oven.kicad_sch) | `K1` proof + `H3-U1..U10` + **Written Sign-Off** BEFORE plugging in `J1` |
 
 *Canonical full-system schematics & safety baselines (kept intact for BOM/traceability):* `hardware/schematics/power_chain.kicad_sch`, `hardware/schematics/control_side.kicad_sch`, `hardware/safety/hazard_analysis.md` (**desk review signed 2026-11-25**), `hardware/safety/fail_safe_record.md`, `hardware/wiring/pin_map.md`.
@@ -284,6 +286,70 @@ Press the black **RESET** button on the STM32F746G-DISCO. You should see:
 
 - **Notes (e.g., SPI noise, jumper length, `C2` 10 nF effect):** `None recorded yet.`
 - **Verified by (Project Lead):** `__________________________` · **Date:** `____-__-__` · **Result:** `[ ] PASS` / `[ ] HOLD`
+
+---
+
+# NUCLEO-F767ZI RESUME ADDENDUM (`P2.S4.T3`) — Stages 3, 4 & 4B on Active Board
+
+> [!IMPORTANT]
+> **Why this addendum exists (2026-12-09):** `STM32F746G-DISCO` unit #1 passed Stages 1, 2 (Alt Option C: `5.10 V`), and Stage 3 (`P7=5.01 V`, `P8=3.31 V`, `P9=172 mA`, `P10` hello, `F1–F5` PASS), then developed an `0.085 Ω` 3.3 V rail short around `U9` (`LAN8742A`). Active bench bring-up resumes cleanly on **`NUCLEO-F767ZI`** (`MB1137`) reusing the **already-passed Stage 1–2 Alt Option C 5.10 V buck and Stage 3 BC547B SSR driver**!
+>
+> **Full step-by-step wiring guide:** [breadboard_wiring_nucleo_f767zi.md](../wiring/breadboard_wiring_nucleo_f767zi.md) · **Verified pin map:** [pin_map_nucleo_f767zi.md](../wiring/pin_map_nucleo_f767zi.md)
+
+## N-Stage 3 — `NUCLEO-F767ZI` (`E5V`) + Existing BC547B SSR Driver (`PF12`)
+
+**Open Schematic:** [stage3_nucleo_ssr.pdf](../schematics/bringup/render/stage3_nucleo_ssr.pdf) · [stage3_nucleo_ssr.svg](../schematics/bringup/render/stage3_nucleo_ssr.svg)
+
+### N-3.1 Step 0 USB-Only Flash First (Before Breadboard Wiring)
+- Keep `JP3` on `U5V` (3–4), `JP1` OFF, `JP5` ON, `CN4` ON. Plug USB into **`CN1`** (ST-Link).
+- Run `scripts/build.sh target-debug && scripts/flash.sh target-debug && scripts/monitor.sh`.
+- Press black **`B2` (RESET)** → confirm `reflow_oven: hello world`, `LD1` green ON, `LD3` red ON (normal with MAX31855 disconnected). Unplug USB `CN1`.
+
+### N-3.2 Unpowered Checks FIRST (12 V OFF, USB Unplugged, MAX31855 OUT)
+
+| # | Check | Probe Points | Expected / Pass Criteria | Measured Value | Pass |
+|---|---|---|---|---|---|
+| **N-U3** | Nucleo `+3.3 V` ↔ `GND` resistance | `CN8.7 (+3.3 V)` ↔ `CN8.11 (GND)` | **`> 500 Ω`** (healthy board) | `________ Ω` | `[ ]` |
+| **N-U9** | `Q1` fail-safe pull-down `R2` & Emitter | `Q1.B` ↔ `GND`, `Q1.E` ↔ `GND` | **`R2 = 10.0 kΩ ± 2%`**, **`Q1.E ↔ GND < 1 Ω`** | `R2=____ kΩ / E=____ Ω` | `[ ]` |
+| **N-U10** | Base series resistor `R1` to `PF12` | **`CN7.20 (D8 / PF12)`** ↔ `Q1.2 (Base)` | **`R1 = 2.20 kΩ ± 2%`** | `R1=____ kΩ` | `[ ]` |
+| **N-U12** | Nucleo power jumpers & `E5V` wiring | Visual + DMM: `JP3` on `1–2 (E5V)`, `JP1` OFF, `JP5` ON; buck `+5V` → **`CN11.6`**, `GND` → **`CN11.8`** | All jumper positions & `CN11.6/8` confirmed | `JP3=____ JP1=____` | `[ ]` |
+
+### N-3.3 Powered Board & SSR Fail-Safe Checks (`12 V @ 1.0 A` ON FIRST → Confirm Green `LD6` ON → THEN Plug USB `CN1`!)
+
+| # | Check | Probe Points / Action | Expected / Pass Criteria | Measured Value | Pass |
+|---|---|---|---|---|---|
+| **N-P7** | Loaded `+5V` rail at `E5V` | DMM DC Volts: `CN11.6 (E5V)` ↔ `CN11.8 (GND)` | **`4.85–5.20 V`** (`4.75–5.25 V` UM1974 spec) | `________ V` | `[ ]` |
+| **N-P8** | **Nucleo `3.3 V` rail (GATES N-STAGE 4!)** | DMM DC Volts: `CN8.7 (+3.3 V)` ↔ `CN8.11 (GND)` | **`3.20–3.40 V`** (`3.30 V ± 0.10 V`) | `________ V` | `[ ]` |
+| **N-P9** | Total 12 V supply current | Bench supply 12 V current display | `50–200 mA` typical (**`< 500 mA`**) | `________ mA` | `[ ]` |
+| **N-P10** | Serial console boot on `E5V` (`USART3`) | `scripts/monitor.sh` + press black **`B2` (RESET)** | Prints `reflow_oven: hello world` cleanly | `[ ] Observed` | `[ ]` |
+| **N-F1** | **Fail-safe during MCU RESET** | Hold black **`B2` (RESET)** on Nucleo | Amber `D1` **OFF**, `D2410PG` green LED **OFF**, `V(3+ − 4-) < 0.2 V` | `V_ssr = ______ V` | `[ ]` |
+| **N-F2** | **Fail-safe during running idle** | Release **`B2` (RESET)** | `D1` **OFF**, `D2410PG` LED **OFF**, `V(3+ − 4-) < 0.2 V` | `V_ssr = ______ V` | `[ ]` |
+| **N-F3** | **Fail-safe on disconnected wire** | Unplug `PF12` jumper at `CN7.20 (D8)` | `Q1` Base = **`0.00 V`**; `D1` & SSR stay **OFF** | `V_base = _____ V` | `[ ]` |
+| **N-F4** | **Active drive saturation check** | Briefly touch disconnected `R1.1` jumper to **`CN8.7 (+3.3 V)`** | `D1` **ON**, `D2410PG` LED **ON**, **`V_CE < 0.25 V`**, **`V_ssr ≈ 11.7–12.0 V`** | `V_ce=____ V / V_ssr=____ V` | `[ ]` |
+| **N-F5** | **Instant return to OFF** | Release `R1.1` from `+3.3 V`, reconnect `R1.1` to **`CN7.20 (D8 / PF12)`** | `D1` & `D2410PG` LED extinguish **immediately** (`V_ssr < 0.2 V`) | `V_ssr = ______ V` | `[ ]` |
+
+- **Gate:** Unplug USB `CN1`, then turn **12 V power OFF** before wiring N-Stage 4!
+
+## N-Stage 4 & 4B — `NUCLEO-F767ZI` + MAX31855K (`SPI1`, `3.3 V ONLY`) + `P1.S2.T1` & `P2.S2.T3` Sign-Off
+
+**Open Schematic:** [stage4_nucleo_max31855.pdf](../schematics/bringup/render/stage4_nucleo_max31855.pdf) · [stage4_nucleo_max31855.svg](../schematics/bringup/render/stage4_nucleo_max31855.svg)
+
+| # | Check | Probe Points / Action | Expected / Pass Criteria | Measured Value | Pass |
+|---|---|---|---|---|---|
+| **N-U4** | **MAX31855 `VCC` isolation from 5 V / 12 V (CRITICAL)** | Power OFF! DMM Ω: MAX31855 `VCC` ↔ `+5V`, and `VCC` ↔ `+12V` | **Open circuit (`> 100 kΩ`)** on both rails! | `5V=_____ / 12V=_____` | `[ ]` |
+| **N-U11** | `CS` pull-up resistor `R3` | Power OFF! DMM Ω: `CN7.16 (D10 / PD14)` ↔ `CN8.7 (+3.3 V)` | **`R3 = 10.0 kΩ ± 2%`** | `R3 = ________ kΩ` | `[ ]` |
+| **N-F6** | **MAX31855 supply & CS idle** | 12 V ON first, then USB; probe `VCC` & `CS` at MAX31855; touch IC lightly | **`VCC = 3.30 V ± 0.10 V`**, IC stays **cool**, **`CS (PD14) ≈ 3.3 V`** | `VCC=____ V / CS=____ V` | `[ ]` |
+| **N-B1** | **Cold boot & `SPI1` comms** | `scripts/monitor.sh` + press `B2` RESET | `state=VALID`, `faults=0x0000`, `ssr=OFF`, `LD1` green ON, `LD3` red OFF, `V(PF12) < 0.1 V` | `____________________________` | `[ ]` |
+| **N-B2** | **Room-temp plausibility** | Compare `tc=` and `cjc=` against ambient thermometer | Both within ±3 °C of room ambient | `Amb=___C, tc=___C, cjc=___C` | `[ ]` |
+| **N-B3** | **Warm response & polarity** | Pinch K-type bead 10–15 s | **`tc=` rises cleanly** *(if it drops, swap `T+`/`T-`!)* | `Peak tc=___C (Δ=___C)` | `[ ]` |
+| **N-B4** | **F1 Open-TC trip** | Disconnect one thermocouple lead | Within 1 s: `state=OPEN`, `faults=0x0002` *(or `0x0022` `≥ 1 s`)*, `ssr=OFF`, **`LD3` red ON**, `V(PF12) = 0.0 V` | `state=____, faults=____, PF12=___V` | `[ ]` |
+| **N-B5** | **Reconnect latch invariant** | Reconnect thermocouple lead | `state=VALID` returns while **`faults=` & `LD3` red stay latched** until reset/clear | `state=____, faults=____` | `[ ]` |
+| **N-B6** | **F1 Short-to-GND *(optional)*** | Press `B2` RESET first, then briefly touch `T-` to 3.3 V `GND` | `state=SHORT`, `faults=0x0004` *(or `0x0024` `≥ 1 s`)*, `ssr=OFF`, `LD3` red ON | `state=____, faults=____` | `[ ]` |
+
+### Nucleo Sign-Off (`P1.S2.T1` & `P2.S2.T3` → `phase-2` Tag)
+
+- **`P1.S2.T1` Verified by (Project Lead):** `__________________________` · **Date:** `____-__-__` · **Result:** `[ ] PASS — READY FOR P1.S2.T2` / `[ ] HOLD`
+- **`P2.S2.T3` Verified by (Project Lead):** `__________________________` · **Date:** `____-__-__` · **Result:** `[ ] PASS — READY FOR phase-2 TAG` / `[ ] HOLD`
 
 ---
 

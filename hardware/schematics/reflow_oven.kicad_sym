@@ -310,6 +310,29 @@
     )
   )
 
+  (symbol "NUCLEO_F767ZI_IF"
+    (pin_names (offset 1.016))
+    (exclude_from_sim no)
+    (in_bom yes)
+    (on_board yes)
+    (property "Reference" "U" (at 0 13.97 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "NUCLEO-F767ZI" (at 0 -13.97 0) (effects (font (size 1.27 1.27))))
+    (property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Datasheet" "$WS_ROOT/ws-docs/um1974_nucleo144_user_manual.pdf" (at 0 0 0) (effects (font (size 1.27 1.27)) hide))
+    (symbol "NUCLEO_F767ZI_IF_0_1"
+      (rectangle (start -15.24 -12.7) (end 15.24 12.7) (stroke (width 0.254) (type default)) (fill (type background)))
+    )
+    (symbol "NUCLEO_F767ZI_IF_1_1"
+      (pin power_in line (at -17.78 10.16 0) (length 2.54) (name "CN11.6_E5V" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+      (pin power_in line (at -17.78 5.08 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+      (pin power_out line (at 17.78 10.16 180) (length 2.54) (name "CN8.7_3V3" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+      (pin output line (at 17.78 5.08 180) (length 2.54) (name "D13_PA5_SCK" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
+      (pin input line (at 17.78 2.54 180) (length 2.54) (name "D12_PA6_MISO" (effects (font (size 1.27 1.27)))) (number "5" (effects (font (size 1.27 1.27)))))
+      (pin output line (at 17.78 0 180) (length 2.54) (name "D10_PD14_CS" (effects (font (size 1.27 1.27)))) (number "6" (effects (font (size 1.27 1.27)))))
+      (pin output line (at 17.78 -5.08 180) (length 2.54) (name "D8_PF12_SSR" (effects (font (size 1.27 1.27)))) (number "7" (effects (font (size 1.27 1.27)))))
+    )
+  )
+
   (symbol "PWR_FLAG"
     (power)
     (pin_names (offset 0))

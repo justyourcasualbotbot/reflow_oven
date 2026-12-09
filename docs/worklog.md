@@ -193,3 +193,27 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/project_plan.md
 - commit: main
 - notes: preserved all completed P0, P1 S1.1, P1 S1.2 Stages 1–3, and P2 software tasks intact; verified ws-hal-stm32f7-embedded-c v0.2.0 already supports SPI1, USART6, and 8 MHz HSE bypass PLL (only WS_UART_3 + configurable STM32F767xx define needed for v0.3.0); inserted Stage S2.4 (P2.S4.T1–T3) for NUCLEO-F767ZI board pivot & bench resume; reordered Phases 3–8 to Control+host_link -> Interactive Web UI (USB) -> ESP32 Wireless Bridge -> Dedicated Screen+Storage+Roles -> Release -> Oven-Made PCB. Lead ratified all 4 decisions (2026-12-09): thin local C++23 server (Boost.Asio/Boost.Beast) + lift-lab frontend stack (React 19 + TS 5.9 + Vite 8 + Tailwind v4 + uplot + Zustand + TanStack Router + Biome + Vitest + Playwright); link-loss governed by safety_monitor + K1; self-contained ESP32 in ESP-IDF C/C++ with shared C17 wire protocol lib; replacement STM32F746G-DISCO in Phase 6 + external display connector on Phase 8 custom PCB.
+
+## P2.S4.T1 — NUCLEO-F767ZI docs, verified pin map & ws-hal-stm32f7-embedded-c v0.3.0
+- date: 2026-12-09
+- outcome: done
+- tests: standalone ws-hal-stm32f7 CTest 5/5 PASS (incl. 8 MHz HSE bypass -> 216 MHz PLL, WS_UART_3 APB1 vs APB2 BRR verification) + arm-none-eabi-gcc cross-check clean for BOTH STM32F746xx and STM32F767xx; reflow_oven test.sh green (5/5 Unity suites)
+- handoff: hardware/wiring/pin_map_nucleo_f767zi.md
+- commit: b90dcdc (main); ws-hal-stm32f7-embedded-c v0.3.0 (2c61b95)
+- notes: downloaded UM1974, DS11532, RM0410, and ES0334 directly into $WS_ROOT/ws-docs/ and updated TO_COLLECT.md; verified every NUCLEO-F767ZI pin against primary docs (incl. PF12 Hi-Z at reset per RM0410 §6.4.1/§6.4.4, PA5 free of LD1 load with default SB119 OFF/SB120 ON, B1 PC13 active-HIGH pull-down per STM32CubeF7 BSP, USART3 PD8/PD9 AF7 on APB1 54 MHz, reserved Phase 5 USART6 PG14/PG9 AF8).
+
+## P2.S4.T2 — boards/nucleo_f767zi/ target, board-configured MAX31855 & multi-board build
+- date: 2026-12-09
+- outcome: done
+- tests: scripts/build.sh all (all 7 presets green: host-debug/release, host-disco-debug, target-debug/release [NUCLEO-F767ZI: 27,348 B flash / 5,688 B RAM], target-disco-debug/release [STM32F746G-DISCO: 27,132 B flash / 5,680 B RAM], zero heap symbols on both ELFs); scripts/test.sh (5/5 Unity suites PASS on BOTH Nucleo and DISCO host presets); scripts/lint.sh (0 clang-tidy findings across both boards); scripts/format.sh --check (25/25 files clean); reflow_sim --demo Scenarios 1–7 green on NUCLEO-F767ZI
+- handoff: boards/nucleo_f767zi/board_pins.h
+- commit: 529ff4d (main)
+- notes: refactored max31855.c and host tests/sim to read active board pins from boards/<board>/board_pins.h (removing hardcoded DISCO SPI2/PI1/PB14/PA8/PI2); added ws_board_name(), ws_board_led_set() (LD1/LD2/LD3 on Nucleo), and ws_board_abort_button_pressed() (B1 PC13 on Nucleo, PI11 on DISCO) while keeping HAL strictly PRIVATE to ws_board and reflow_drivers.
+
+## P2.S4.T3 — Nucleo Stage 3–4 wiring guide, schematics & workbook addendum (ready for bench)
+- date: 2026-12-09
+- outcome: escalated (all agent docs & 0-ERC schematics complete; live Nucleo Stage 3–4 bench verification, P1.S2.T1 sign-off, P2.S2.T3 B1–B6, and phase-2 tag require lead at bench)
+- tests: kicad-cli 8.0.9 ERC 0 errors / 0 warnings on stage3_nucleo_ssr.kicad_sch and stage4_nucleo_max31855.kicad_sch; PDF/SVG exported and PNG visually verified clean
+- handoff: hardware/wiring/breadboard_wiring_nucleo_f767zi.md
+- commit: main
+- notes: added NUCLEO_F767ZI_IF symbol to reflow_oven.kicad_sym; authored explicit breadboard_wiring_nucleo_f767zi.md (incl. Step 0 USB-only flash check, UM1974 §7.4.2 E5V power-up order, and reuse of passed Stage 2 Alt Option C 5.10 V buck + BC547B SSR driver); added Nucleo Resume Addendum to bench_bringup_workbook.md and updated bringup_sensing.md with unsigned bench tables.
