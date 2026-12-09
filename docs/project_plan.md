@@ -229,14 +229,14 @@
 - **Depends:** P3.S2.T1, P3.S1.T1.
 - **Learn:** PID tuning on a thermal plant — why the integral term hates windup.
 
-### S3.3 Framed Host Link Protocol (`host_link`)
+### S3.3 Framed Host Link Protocol (`host_link` + Shared Protocol Lib)
 
-**P3.S3.T1 — `host_link` framed serial telemetry & command system**
-- **Deliverable:** `host_link` system (`16 × 64 B` `DropOldest` queue, priority 1) owning explicit fixed-width/framed wire encode/decode (per `embedded_c_tech_spec.md` §9, CRC16, versioned schema) over non-blocking UART RX/TX. Publishes telemetry frames (1–10 Hz: temp, CJC, target, phase, duty %, run state, fault bitmask, link health) and translates inbound host commands (`StartRun`, `AbortRun`, `OverrideSetpoint`, `SelectProfile`, `SaveProfile`, `ClearFault`, `ResetFault`, `UpdateSettings`, `GetStatus`) strictly into bus commands — **zero direct SSR access and zero safety authority**. Stalled/disconnected host never blocks control or safety.
-- **Outputs:** `src/systems/host_link/**`, `docs/protocol_host_link.md`, tests (codec fuzz/CRC/malformed/stall + `reflow_sim` round-trip).
+**P3.S3.T1 — shared C17 wire protocol lib + `host_link` system**
+- **Deliverable:** tiny pure-C17 shared wire protocol library (universal explicit-serialized structs, fixed-width fields, versioned header + CRC16 framing, zero heap) consumable identically by **STM32 (C17)**, **ESP32 (ESP-IDF C/C++)**, and the **C++23 thin local backend**; plus the STM32 `host_link` system (`16 × 64 B` `DropOldest` queue, priority 1) over non-blocking UART RX/TX. Publishes telemetry frames (1–10 Hz: temp, CJC, target, phase, duty %, run state, fault bitmask, link health) and translates inbound host commands (`StartRun`, `AbortRun`, `OverrideSetpoint`, `SelectProfile`, `SaveProfile`, `ClearFault`, `ResetFault`, `UpdateSettings`, `GetStatus`) strictly into bus commands — **zero direct SSR access and zero safety authority**. Active-run link-loss policy (ratified 2026-12-09): STM32 continues the bounded active profile safely under `safety_monitor` (`F1–F5`) + `K1`, flags `LINK_LOST` on `LD3`, and keeps physical `B1` (`PC13`) abort authoritative.
+- **Outputs:** shared C17 protocol lib (`libs/reflow_proto/` or `ws-reflow-proto` pin), `src/systems/host_link/**`, `docs/protocol_host_link.md`, tests (codec fuzz/CRC/malformed/stall + `reflow_sim` round-trip).
 - **Tests:** CRC mismatch & malformed frames rejected cleanly (`FRAME_MALFORMED`, `CRC_MISMATCH`); TX stall drops oldest telemetry without stalling PID/safety; every command routes through bus with actor fields intact.
 - **Depends:** P3.S2.T2, P2.S3.T2.
-- **Learn:** design the wire contract once — Phase 4 uses it over USB, Phase 5 carries the exact same frames wirelessly over ESP32 UART.
+- **Learn:** one zero-heap C17 wire protocol compiles into STM32, ESP32, and the C++23 server — zero duplicated framing code.
 
 ### S3.4 On-Target Dummy-Load Integration
 
@@ -248,47 +248,50 @@
 
 ---
 
-## Phase 4 — Interactive Web UI over USB (No Dedicated Screen)
+## Phase 4 — Interactive Web UI + Thin Local C++23 Server (USB First, No Screen)
 
-**Gate:** lead monitors and controls full dummy-load (and, once `P1.S2.T2` H3 is signed, supervised oven) reflow runs from the browser Web UI over USB; mid-run USB unplug leaves STM32 safety & physical `B1` abort intact.
+**Gate:** lead monitors and controls full dummy-load (and, once `P1.S2.T2` H3 is signed, supervised oven) reflow runs from any browser via the thin local C++23 server over USB; mid-run USB unplug leaves STM32 autonomous under `safety_monitor` + `K1` with `LD3` alert & physical `B1` abort intact.
 
-**Planning delta at Phase 4 entry:** bind `web_ui_tech_spec.md` + `typescript_tech_spec.md` (+ `system_architecture_spec.md` if the lead chooses a local bridge server over pure browser Web Serial API); zero Python in repo tooling; `localhost` default access (`embedded_system_spec.md` §15.1).
+**Ratified Stack (aligned with `lift-lab` & `embedded_system_spec.md` §15.1 — 2026-12-09):**
+- **Spec delta at Phase 4 entry:** bind `cpp23_tech_spec.md`, `web_ui_tech_spec.md`, `typescript_tech_spec.md`, and `system_architecture_spec.md` (using `ws-workspaces-cpp23-web`, zero Python, `localhost` default).
+- **Thin local C++23 backend (`server/`):** **C++23 + Boost.Asio (`serial_port` in P4; TCP/WS client in P5) + Boost.Beast (HTTP `/api` + WebSocket `/ws`) + `nlohmann_json` + Catch2 v3** + family libs (`ws-error-cpp23`, `ws-bus-cpp23`, `ws-config-cpp23`) + our shared C17 protocol lib (`P3.S3.T1`). Zero safety authority; optional local disk CSV run archiving.
+- **Web frontend (`ui/`):** matches `lift-lab` verbatim minus offline IndexedDB (`dexie`) & protobuf (`@bufbuild/protobuf`): **React 19 + TypeScript 5.9 + Vite 8 + Tailwind CSS v4 + `uplot` (Canvas 10 Hz live curves) + Zustand 5 + `@tanstack/react-router` + `ws-error-typescript` + `pnpm` (Node 24) + Biome + Vitest + Playwright**.
 
-### S4.1 Web UI Scaffold & Transport Seam
+### S4.1 Thin Local C++23 Server & Frontend Scaffold
 
-**P4.S1.T1 — spec delta, Web UI scaffold & pluggable `Transport`**
-- **Deliverable:** `web/` app (`TypeScript + Vite + Tailwind`, strict linting/tests, canonical `scripts/web_{build,test}.sh` wrappers); TypeScript `host_link` frame codec matching `docs/protocol_host_link.md`; pluggable `Transport` interface with `MockTransport` (for deterministic CI/host testing without hardware) and USB transport (`WebSerialTransport` in browser or local TS/C++ bridge per lead decision #1).
-- **Outputs:** `web/**`, `scripts/web_*.sh`, `docs/spec_selection.md` (delta), `.github/workflows/ci.yml` (web gate).
-- **Tests:** codec unit tests against golden byte vectors shared with C tests; mock-transport end-to-end UI tests pass in CI.
+**P4.S1.T1 — spec delta, thin C++23 server (`Boost.Asio`/`Boost.Beast`) & `ui/` scaffold**
+- **Deliverable:** `server/` thin C++23 local bridge (`Boost.Asio` serial transport + `MockTransport` for CI + `Boost.Beast` `/api` & `/ws` JSON projection over our shared C17 protocol lib); `ui/` React 19 + Vite 8 + Tailwind v4 + `uplot` + Zustand + Biome + Vitest + Playwright scaffold; canonical `scripts/{server,web}_{build,test}.sh` wrappers + CI gates.
+- **Outputs:** `server/**`, `ui/**`, `scripts/{server,web}_*.sh`, `docs/spec_selection.md` (delta), `.github/workflows/ci.yml`.
+- **Tests:** C++23 Catch2 protocol/bridge tests (mock serial + `/ws` JSON round-trip); Vitest unit tests + Biome/tsc lint clean in CI.
 - **Depends:** P3.S3.T1.
 
 ### S4.2 Interactive Reflow Views
 
-**P4.S2.T1 — Live Run Dashboard & Safety Controls**
-- **Deliverable:** live target-vs-measured temperature plot (coalesced 10 Hz), current phase banner, live SSR duty %, prominent Start / Abort controls, session-scoped Setpoint Override (visibly marked), global Fault Banner (Clear / Reset / jump to Error Log), and connection/link-health indicator.
-- **Outputs:** `web/src/views/RunDashboard.*`, `web/src/components/FaultBanner.*`, tests.
-- **Tests:** simulated full-profile run + injected `F1–F5` faults verify banner visibility, override marking, and abort responsiveness.
+**P4.S2.T1 — Live Run Dashboard (`uplot`) & Safety Controls**
+- **Deliverable:** `uplot` canvas live target-vs-measured temperature plot (coalesced 10 Hz, smooth over multi-hour soaks), current phase banner, live SSR duty %, prominent Start / Abort controls, session-scoped Setpoint Override (visibly marked), global Fault Banner (Clear / Reset / jump to Error Log), and connection/link-health indicator.
+- **Outputs:** `ui/src/views/RunDashboard.*`, `ui/src/components/FaultBanner.*`, Vitest + Playwright tests.
+- **Tests:** simulated full-profile run + injected `F1–F5` faults verify `uplot` rendering, banner visibility, override marking, and abort responsiveness.
 - **Depends:** P4.S1.T1.
 
-**P4.S2.T2 — Profile Editor, Settings & Browser Run Logs / CSV Export**
-- **Deliverable:** profile selector & segment editor (live curve preview, segment add/edit/delete/reorder, validation, push to STM32 via `SaveProfile`), Tier-2 Settings panel (PID gains, TC offset, window length, safety thresholds), and client-side run history replay + CSV export (on-device SD logging joins in Phase 6).
-- **Outputs:** `web/src/views/{Profiles,Settings,Logs}.*`, tests.
-- **Tests:** segment validation, push/read-back round-trip against mock transport, CSV export integrity.
+**P4.S2.T2 — Profile Editor, Settings & Run History / CSV Export**
+- **Deliverable:** profile selector & segment editor (live `uplot` curve preview, segment add/edit/delete/reorder, validation, push to STM32 via `SaveProfile`), Tier-2 Settings panel (PID gains, TC offset, window length, safety thresholds), and run history replay + CSV export backed by the local C++23 server (on-device SD logging joins in Phase 6).
+- **Outputs:** `ui/src/views/{Profiles,Settings,Logs}.*`, `server/` CSV archive seam, tests.
+- **Tests:** segment validation, push/read-back round-trip against mock bridge, CSV export integrity.
 - **Depends:** P4.S2.T1.
 
 ### S4.3 Live USB Bench Verification
 
 **P4.S3.T1 — end-to-end USB Web UI verification on `NUCLEO-F767ZI`**
-- **Deliverable:** full dummy-load profile controlled and plotted live in the Web UI over USB; mid-run USB unplug drill proving STM32 continues/shuts down per ratified link-loss policy with `safety_monitor` + physical `B1` abort authoritative; optional first supervised oven run once `P1.S2.T2` H3 is signed.
+- **Deliverable:** full dummy-load profile controlled and plotted live in the Web UI through the thin C++23 server over USB; mid-run USB unplug drill proving STM32 continues safely under `safety_monitor` (`F1–F5`) + `K1` with `LD3` `LINK_LOST` alert & physical `B1` abort authoritative; optional first supervised oven run once `P1.S2.T2` H3 is signed.
 - **Outputs:** `hardware/notes/bringup_webui_usb.md`, `docs/test_guide.md` Web UI section.
 - **Tests:** live curve tracking, setpoint override, fault banner clear/reset, USB unplug safety drill.
 - **Depends:** P4.S2.T2, P3.S4.T1.
 
 ---
 
-## Phase 5 — ESP32 Wireless Bridge (Cut the USB Cord — Before Dedicated Screen)
+## Phase 5 — ESP32 Wireless Bridge (`ESP-IDF` C/C++ — Cut the USB Cord Before Dedicated Screen)
 
-**Gate:** oven controller runs untethered from the PC; Web UI connects wirelessly via ESP32 Wi-Fi bridge using the identical `host_link` protocol; Wi-Fi drop or ESP32 power loss never compromises STM32 thermal safety; unauthorized LAN clients rejected.
+**Gate:** oven controller runs untethered from the PC; self-contained ESP32 (`ESP-IDF` C/C++) bridges STM32 UART wirelessly over Wi-Fi to the thin C++23 local server using our identical shared C17 protocol lib; Wi-Fi drop or ESP32 power loss never compromises STM32 thermal safety (`safety_monitor` + `K1`); unauthorized LAN clients rejected.
 
 ### S5.1 Hardware & Secondary UART Binding
 
@@ -299,43 +302,43 @@
 - **Depends:** P2.S4.T3.
 
 **P5.S1.T2 — STM32 `host_link` secondary-UART binding**
-- **Deliverable:** `host_link` bound to `USART6` (ESP32) with clean non-blocking RX ring and explicit active-link / single-controller arbitration between USB VCP and ESP32 UART; `LINK_LOST` heartbeat timeout event (`LD3` alert).
+- **Deliverable:** `host_link` bound to `USART6` (ESP32) with clean non-blocking RX ring and explicit active-link / single-controller arbitration between USB VCP and ESP32 UART; `LINK_LOST` heartbeat timeout event (`LD3` alert; active reflow stays safe under `safety_monitor` + `K1`).
 - **Outputs:** `src/systems/host_link/**`, `boards/nucleo_f767zi/**`, tests.
 - **Tests:** host fake-UART tests verify frame forwarding on `USART6`, link-loss detection, and zero impact on control/safety loop timing.
 - **Depends:** P3.S3.T1, P5.S1.T1.
 
-### S5.2 ESP32 Bridge Firmware & Wireless Web UI Transport
+### S5.2 Self-Contained ESP32 (`ESP-IDF` C/C++) Firmware & Server Wireless Transport
 
-**P5.S2.T1 — ESP32 UART ↔ Wi-Fi bridge firmware (zero safety authority)**
-- **Deliverable:** minimal ESP32 bridge firmware (toolchain ratified per Open Decision #3) relaying verbatim `host_link` frames between STM32 UART and WebSocket/TCP over Wi-Fi, with explicit LAN authentication (shared token / PIN per `embedded_system_spec.md` §15.1 — never unauthenticated LAN heater control) and link heartbeat.
+**P5.S2.T1 — ESP32 (`ESP-IDF` C/C++) UART ↔ Wi-Fi bridge firmware (zero safety authority)**
+- **Deliverable:** self-contained ESP32 firmware built in C/C++ with containerized **ESP-IDF** (`ws-workspaces/esp32`, explicit toolchain override recorded — zero Python in project scripts) consuming the exact same **shared C17 protocol lib** (`P3.S3.T1`) to relay verbatim frames between STM32 UART and TCP/WebSocket over Wi-Fi, with explicit LAN authentication (shared token/PIN per `embedded_system_spec.md` §15.1 — never unauthenticated LAN heater control) and link heartbeat.
 - **Outputs:** `esp32_bridge/**`, `docs/esp32_bridge.md`, tests.
-- **Tests:** frame pass-through integrity, unauthenticated client rejection, reconnect recovery after AP drop.
+- **Tests:** frame pass-through integrity using shared golden vectors, unauthenticated client rejection, reconnect recovery after AP drop.
 - **Depends:** P5.S1.T1, P3.S3.T1.
 
-**P5.S2.T2 — Web UI `WebSocketTransport` & wireless reconnect UX**
-- **Deliverable:** `WebSocketTransport` plugged into Phase 4's `Transport` interface with host address / auth token entry, live RSSI/link badge, and graceful auto-reconnect without disturbing an active reflow run.
-- **Outputs:** `web/src/transport/WebSocketTransport.ts`, `web/src/components/ConnectionBar.*`, tests.
-- **Tests:** mock WebSocket tests for auth failure, mid-run drop + reconnect state resync, and parity with USB transport.
+**P5.S2.T2 — C++23 server wireless transport & Web UI connection UX**
+- **Deliverable:** add `Boost.Asio` TCP/WebSocket client transport to the thin local C++23 `server/` (swapping seamlessly from USB serial to ESP32 Wi-Fi without changing the browser API) + Web UI host/token/RSSI connection bar and graceful auto-reconnect.
+- **Outputs:** `server/src/transport/esp32_ws_transport.*`, `ui/src/components/ConnectionBar.*`, tests.
+- **Tests:** mock wireless endpoint Catch2 + Vitest tests for auth failure, mid-run drop + reconnect state resync, and parity with USB transport.
 - **Depends:** P4.S2.T2, P5.S2.T1.
 
 ### S5.3 Live Wireless Verification
 
 **P5.S3.T1 — untethered wireless bench & oven verification**
-- **Deliverable:** full dummy-load (and H3-signed oven) run controlled wirelessly from the Web UI with USB unplugged; mid-run Wi-Fi AP drop & ESP32 power-pull safety drills; unauthenticated control rejection verified.
+- **Deliverable:** full dummy-load (and H3-signed oven) run controlled wirelessly from the Web UI through the C++23 server + ESP32 with USB unplugged; mid-run Wi-Fi AP drop & ESP32 power-pull safety drills (`safety_monitor` + `K1` + `B1` abort verified); unauthenticated control rejection verified.
 - **Outputs:** `hardware/notes/bringup_wireless.md`, Gate-4 wireless rows.
 - **Tests:** wireless ramp/soak/abort, Wi-Fi loss drill, ESP32 power-pull drill, auth rejection.
 - **Depends:** P5.S1.T2, P5.S2.T2, P4.S3.T1.
 
 ---
 
-## Phase 6 — Dedicated On-Oven Screen, On-Device Storage & Roles *(After Concept & Wireless Proven)*
+## Phase 6 — Dedicated On-Oven Screen (`STM32F746G-DISCO`), Storage & Roles *(After Concept & Wireless Proven)*
 
-**Gate:** standalone on-oven touchscreen usable without a PC per `project_understanding.md` §12; SD runs/profiles survive F6–F8, F10, F12–F14; Guest/Operator/Admin roles enforced uniformly across both touchscreen and Web UI (`F9`, `F11`).
+**Gate:** standalone on-oven touchscreen on a replacement **`STM32F746G-DISCO`** (reusing preserved `boards/stm32f746g_disco/`) usable without a PC per `project_understanding.md` §12; SD runs/profiles survive F6–F8, F10, F12–F14; Guest/Operator/Admin roles enforced uniformly across both touchscreen and Web UI (`F9`, `F11`).
 
 ### S6.1 On-Device Storage (`storage`, `profile_store`, `run_logger`)
 
-**P6.S1.T1 — SDMMC (or SPI SD) + FatFS + `storage` system**
-- **Deliverable:** HAL `sdmmc.h` (or SPI SD adapter for chosen display board), FatFS pin in `deps.json`, `storage` system (mount, card presence, `F6` mid-run removal degradation, `F7` full); on-target card bring-up.
+**P6.S1.T1 — SDMMC + FatFS + `storage` system**
+- **Deliverable:** HAL `sdmmc.h`, FatFS pin in `deps.json`, `storage` system (mount, card presence, `F6` mid-run removal degradation, `F7` full); on-target microSD bring-up on `STM32F746G-DISCO`.
 - **Outputs:** HAL `sdmmc/`, `src/systems/storage/**`, `deps.json`, `hardware/notes/bringup_storage.md`, tests.
 - **Depends:** P0.S4.T1.
 
@@ -349,10 +352,10 @@
 - **Outputs:** `src/systems/run_logger/**`, tests.
 - **Depends:** P6.S1.T1.
 
-### S6.2 Dedicated On-Oven Touchscreen (`gui` — LVGL)
+### S6.2 Dedicated On-Oven Touchscreen (`gui` — LVGL on `STM32F746G-DISCO`)
 
-**P6.S2.T1 — display hardware ratification & LVGL PC simulator**
-- **Deliverable:** lead ratifies dedicated display board (replacement `STM32F746G-DISCO` reusing preserved `boards/stm32f746g_disco/` + LTDC 480×272 + SDRAM + microSD, vs dedicated SPI/RGB panel on `NUCLEO-F767ZI`); LVGL host PC simulator + sim harness (log stream, frame capture, input injection, steerable time).
+**P6.S2.T1 — LVGL PC simulator + sim harness**
+- **Deliverable:** LVGL host PC simulator running the shipping UI code + sim harness (log stream, frame capture, input injection, steerable time).
 - **Outputs:** `src/systems/gui/**`, `sim/` harness, scripts entry, `deps.json` (LVGL pin).
 - **Depends:** P0.S3.T2.
 
@@ -361,9 +364,9 @@
 - **Outputs:** `src/systems/gui/screens/**`, sim tests.
 - **Depends:** P6.S2.T1, P6.S1.T2, P6.S1.T3.
 
-**P6.S2.T3 — HAL display + touch & on-device panel bring-up**
-- **Deliverable:** HAL `ltdc.h`/`dma2d.h`/touch `i2c` (for DISCO) or chosen panel HAL + fakes; LVGL flush & touch input verified against the §12 contract checklist on the physical panel.
-- **Outputs:** HAL display/touch drivers, `src/systems/gui/**` target paths, `hardware/notes/bringup_display.md`.
+**P6.S2.T3 — HAL display + touch (`STM32F746G-DISCO`) & on-device panel bring-up**
+- **Deliverable:** HAL `ltdc.h`/`dma2d.h`/FT5336 touch `i2c` + fakes, framebuffers in 8 MB SDRAM; LVGL flush & touch input verified against the §12 contract checklist on the replacement `STM32F746G-DISCO` (reusing preserved `boards/stm32f746g_disco/`).
+- **Outputs:** HAL `ltdc/`, `dma2d/`, `touch/`, `src/systems/gui/**` target paths, `hardware/notes/bringup_display.md`.
 - **Depends:** P6.S2.T2.
 
 ### S6.3 Roles & Permissions (`access_control` — Unified Across Screen & Web UI)
@@ -375,7 +378,7 @@
 
 **P6.S3.T2 — command-layer enforcement pass & Sign-in UX**
 - **Deliverable:** actor/permission enforcement wired in **every** owning system command handler + `host_link` (`F9` unified across both on-oven touchscreen and Web UI/ESP32); `PERMISSION_DENIED` audit logging; PIN pad + account management screens in both LVGL and Web UI.
-- **Outputs:** `src/systems/**` command handlers, `src/systems/gui/screens/{signin,accounts}.*`, `web/src/views/Auth.*`, tests.
+- **Outputs:** `src/systems/**` command handlers, `src/systems/gui/screens/{signin,accounts}.*`, `ui/src/views/Auth.*`, tests.
 - **Depends:** P6.S3.T1, P6.S2.T2, P5.S2.T2.
 
 ---
@@ -396,11 +399,11 @@
 
 ---
 
-## Phase 8 — PCB (oven-made) *(formerly Phase 9)*
+## Phase 8 — Custom PCB (Oven-Made) & External Display *(formerly Phase 9)*
 
-**Gate:** PCB assembled and swapped in; the gate-4 checklist re-run on it.
+**Gate:** custom PCB (with on-board display connector for an external display, power chain, SSR driver, MAX31855, and ESP32 wireless header) reflowed in the oven, assembled, swapped in, and Gate-4 re-run cleanly.
 
-- **P8.S1.T1** schematic from the as-built breadboard (power chain + TVS/polyfuse from `HZ-06`, SSR driver, MAX31855, ESP32 wireless bridge header + 3.3 V reg, controller/display headers).
-- **P8.S2.T1** layout + DRC + fab order (`hardware_tech_spec.md` gates apply).
-- **P8.S3.T1** assembly (reflowed in the oven itself) + swap + gate-4 re-run + as-built update.
+- **P8.S1.T1** custom board architecture & schematic capture from the as-built prototype: power chain + TVS/polyfuse (`HZ-06`), SSR driver, MAX31855, ESP32 wireless module/header + dedicated 3.3 V reg, and **on-board external display connector** (ratifying MCU selection — STM32F746/F767 or port to an STM32 chip suited to driving the chosen external display cleanly).
+- **P8.S2.T1** PCB layout + DRC + fab order (`hardware_tech_spec.md` gates apply).
+- **P8.S3.T1** oven-reflowed PCB assembly + external display bring-up + swap + Gate-4 re-run + as-built update.
 - **Learn:** the oven builds its own upgrade.
