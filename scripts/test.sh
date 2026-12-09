@@ -49,7 +49,7 @@ if [ -n "$sim_mode" ]; then
     exec ./build/host-debug/reflow_sim
 fi
 
-for p in host-debug host-release; do
+for p in host-debug host-release host-disco-debug; do
     scripts/build.sh "$p"
     echo "[test] ctest --preset $p"
     ctest --preset "$p"

@@ -8,58 +8,104 @@
   "configurePresets": [
     {
       "name": "host-debug",
-      "displayName": "Host debug build",
-      "description": "Native host debug build with fake HAL and Unity tests",
+      "displayName": "Host debug build (NUCLEO-F767ZI)",
+      "description": "Native host debug build with fake HAL and Unity tests (active NUCLEO-F767ZI pin map)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-host.cmake",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "REFLOW_BOARD": "nucleo_f767zi"
       }
     },
     {
       "name": "host-release",
-      "displayName": "Host release build",
-      "description": "Native host release build with fake HAL and Unity tests",
+      "displayName": "Host release build (NUCLEO-F767ZI)",
+      "description": "Native host release build with fake HAL and Unity tests (active NUCLEO-F767ZI pin map)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-host.cmake",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "REFLOW_BOARD": "nucleo_f767zi"
+      }
+    },
+    {
+      "name": "host-disco-debug",
+      "displayName": "Host debug build (STM32F746G-DISCO)",
+      "description": "Native host debug build validating preserved STM32F746G-DISCO pin map",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-host.cmake",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "REFLOW_BOARD": "stm32f746g_disco"
       }
     },
     {
       "name": "target-debug",
-      "displayName": "Target STM32F746 debug build",
-      "description": "Cross-compiled ARM Cortex-M7 (fpv5-sp-d16) debug firmware ELF",
+      "displayName": "Target NUCLEO-F767ZI debug build",
+      "description": "Cross-compiled ARM Cortex-M7 (STM32F767ZIT6, fpv5-sp-d16) debug firmware ELF",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-arm-none-eabi.cmake",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "REFLOW_BOARD": "nucleo_f767zi"
       }
     },
     {
       "name": "target-release",
-      "displayName": "Target STM32F746 release build",
-      "description": "Cross-compiled ARM Cortex-M7 (fpv5-sp-d16) release firmware ELF",
+      "displayName": "Target NUCLEO-F767ZI release build",
+      "description": "Cross-compiled ARM Cortex-M7 (STM32F767ZIT6, fpv5-sp-d16) release firmware ELF",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-arm-none-eabi.cmake",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "REFLOW_BOARD": "nucleo_f767zi"
+      }
+    },
+    {
+      "name": "target-disco-debug",
+      "displayName": "Target STM32F746G-DISCO debug build",
+      "description": "Cross-compiled ARM Cortex-M7 (STM32F746NGH6, fpv5-sp-d16) debug firmware ELF",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-arm-none-eabi.cmake",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "REFLOW_BOARD": "stm32f746g_disco"
+      }
+    },
+    {
+      "name": "target-disco-release",
+      "displayName": "Target STM32F746G-DISCO release build",
+      "description": "Cross-compiled ARM Cortex-M7 (STM32F746NGH6, fpv5-sp-d16) release firmware ELF",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-arm-none-eabi.cmake",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "REFLOW_BOARD": "stm32f746g_disco"
       }
     }
   ],
   "buildPresets": [
     { "name": "host-debug", "configurePreset": "host-debug" },
     { "name": "host-release", "configurePreset": "host-release" },
+    { "name": "host-disco-debug", "configurePreset": "host-disco-debug" },
     { "name": "target-debug", "configurePreset": "target-debug" },
-    { "name": "target-release", "configurePreset": "target-release" }
+    { "name": "target-release", "configurePreset": "target-release" },
+    { "name": "target-disco-debug", "configurePreset": "target-disco-debug" },
+    { "name": "target-disco-release", "configurePreset": "target-disco-release" }
   ],
   "testPresets": [
     {
@@ -70,6 +116,11 @@
     {
       "name": "host-release",
       "configurePreset": "host-release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "host-disco-debug",
+      "configurePreset": "host-disco-debug",
       "output": { "outputOnFailure": true }
     }
   ]

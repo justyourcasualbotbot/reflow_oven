@@ -13,6 +13,7 @@
 
 #include <app_cfg.h>
 #include <board.h>
+#include <board_pins.h>
 #include <max31855.h>
 #include <reflow_events.h>
 #include <safety_monitor.h>
@@ -40,7 +41,7 @@ static void s_queue_spi_frame(uint32_t frame)
         (uint8_t)(frame >> 8),
         (uint8_t)frame,
     };
-    ws_spi_fake_queue_rx(WS_SPI_2, bytes, sizeof(bytes));
+    ws_spi_fake_queue_rx(WS_BOARD_MAX31855_SPI, bytes, sizeof(bytes));
 }
 
 static void s_force_ssr_off(void *ctx)
@@ -119,16 +120,16 @@ void tearDown(void)
 {
 }
 
-static void test_open_thermocouple_slams_pi2_ssr_off_and_recovers_after_valid_frame(void)
+static void test_open_thermocouple_slams_ssr_off_and_recovers_after_valid_frame(void)
 {
-    /* Verify PI2 SSR starts OFF after board + safety init. */
-    ws_gpio_fake_pin_state_t pi2 = { 0 };
-    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_GPIO_PORT_I, 2u, &pi2));
-    TEST_ASSERT_TRUE(pi2.configured);
-    TEST_ASSERT_FALSE(pi2.level);
+    /* Verify board SSR pin starts OFF after board + safety init. */
+    ws_gpio_fake_pin_state_t ssr = { 0 };
+    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_BOARD_SSR_PORT, WS_BOARD_SSR_PIN, &ssr));
+    TEST_ASSERT_TRUE(ssr.configured);
+    TEST_ASSERT_FALSE(ssr.level);
     TEST_ASSERT_FALSE(ws_board_ssr_is_on());
 
-    /* Feed valid 25.00 C SPI2 frame -> system healthy, SSR permitted ON. */
+    /* Feed valid 25.00 C SPI frame -> system healthy, SSR permitted ON. */
     s_queue_spi_frame(s_pack_frame(100, 400, 0u));
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_temp, NULL)));
     TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
@@ -136,21 +137,21 @@ static void test_open_thermocouple_slams_pi2_ssr_off_and_recovers_after_valid_fr
 
     ws_board_ssr_set(true);
     TEST_ASSERT_TRUE(ws_board_ssr_is_on());
-    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_GPIO_PORT_I, 2u, &pi2));
-    TEST_ASSERT_TRUE(pi2.level);
+    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_BOARD_SSR_PORT, WS_BOARD_SSR_PIN, &ssr));
+    TEST_ASSERT_TRUE(ssr.level);
 
-    /* Open the thermocouple (OC bit set in SPI2 frame) -> PI2 slammed LOW immediately! */
+    /* Open the thermocouple (OC bit set in SPI frame) -> SSR pin slammed LOW immediately! */
     ws_timebase_fake_advance_us(UINT64_C(100000));
     s_queue_spi_frame(s_pack_frame(0, 400, WS_MAX31855_FLAG_OC));
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_temp, NULL)));
     TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
 
     TEST_ASSERT_FALSE(ws_board_ssr_is_on());
-    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_GPIO_PORT_I, 2u, &pi2));
-    TEST_ASSERT_FALSE(pi2.level);
+    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_BOARD_SSR_PORT, WS_BOARD_SSR_PIN, &ssr));
+    TEST_ASSERT_FALSE(ssr.level);
     TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_OPEN));
 
-    /* Reconnect thermocouple (26.00 C SPI2 frame) + send ClearFault -> recovers cleanly. */
+    /* Reconnect thermocouple (26.00 C SPI frame) + send ClearFault -> recovers cleanly. */
     ws_timebase_fake_advance_us(UINT64_C(100000));
     s_queue_spi_frame(s_pack_frame(104, 400, 0u));
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_temp, NULL)));
@@ -173,9 +174,38 @@ static void test_open_thermocouple_slams_pi2_ssr_off_and_recovers_after_valid_fr
     TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
 }
 
+static void test_board_abort_button_and_status_leds(void)
+{
+    TEST_ASSERT_NOT_NULL(ws_board_name());
+    TEST_ASSERT_FALSE(ws_board_abort_button_pressed());
+
+    /* Inject active-high B1 press on board abort pin (PC13 on Nucleo, PI11 on DISCO). */
+    ws_gpio_fake_inject_read(WS_BOARD_ABORT_PORT, WS_BOARD_ABORT_PIN, WS_BOARD_ABORT_ACTIVE_HIGH);
+    TEST_ASSERT_TRUE(ws_board_abort_button_pressed());
+    ws_gpio_fake_inject_read(WS_BOARD_ABORT_PORT, WS_BOARD_ABORT_PIN, !WS_BOARD_ABORT_ACTIVE_HIGH);
+    TEST_ASSERT_FALSE(ws_board_abort_button_pressed());
+
+    ws_board_led_set(WS_BOARD_LED_STATUS, true);
+    ws_board_led_set(WS_BOARD_LED_LINK, true);
+    ws_board_led_set(WS_BOARD_LED_FAULT, true);
+#if WS_BOARD_HAS_LED1 && WS_BOARD_HAS_LED2 && WS_BOARD_HAS_LED3
+    ws_gpio_fake_pin_state_t led = { 0 };
+    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_BOARD_LED1_PORT, WS_BOARD_LED1_PIN, &led));
+    TEST_ASSERT_TRUE(led.level);
+    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_BOARD_LED2_PORT, WS_BOARD_LED2_PIN, &led));
+    TEST_ASSERT_TRUE(led.level);
+    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_BOARD_LED3_PORT, WS_BOARD_LED3_PIN, &led));
+    TEST_ASSERT_TRUE(led.level);
+    ws_board_led_set(WS_BOARD_LED_FAULT, false);
+    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_BOARD_LED3_PORT, WS_BOARD_LED3_PIN, &led));
+    TEST_ASSERT_FALSE(led.level);
+#endif
+}
+
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_open_thermocouple_slams_pi2_ssr_off_and_recovers_after_valid_frame);
+    RUN_TEST(test_open_thermocouple_slams_ssr_off_and_recovers_after_valid_frame);
+    RUN_TEST(test_board_abort_button_and_status_leds);
     return UNITY_END();
 }

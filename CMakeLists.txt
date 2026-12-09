@@ -1,4 +1,4 @@
-# reflow_oven — STM32F746G-DISCO reflow-oven controller
+# reflow_oven — STM32F7 reflow-oven controller (NUCLEO-F767ZI active + STM32F746G-DISCO preserved)
 #
 # Family rules (embedded_c_tech_spec.md):
 #   - C17, -Wall -Wextra -Werror on every target
@@ -7,12 +7,13 @@
 #       * reflow_app (app/main.c) sees ONLY include/user/ + ws-error
 #       * reflow_core (src/app/app_api.c) sees include/system/ + ws_board (HAL-free)
 #       * ws_board (boards/<board>/board_init.c) keeps HAL includes PRIVATE
+#       * reflow_drivers (src/drivers/*) keeps HAL + board_pins.h PRIVATE
 
 cmake_minimum_required(VERSION 3.21)
 
 project(reflow_oven
     VERSION 0.1.0
-    DESCRIPTION "STM32F746G-DISCO reflow-oven controller"
+    DESCRIPTION "STM32F7 reflow-oven controller (NUCLEO-F767ZI / STM32F746G-DISCO)"
     LANGUAGES C)
 
 set(CMAKE_C_STANDARD 17)
@@ -21,16 +22,39 @@ set(CMAKE_C_EXTENSIONS OFF)
 
 add_compile_options("$<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Werror>")
 
+# --- Board selection (resolved BEFORE Dependencies.cmake so HAL gets the right MCU macro) ---
+set(REFLOW_BOARD "nucleo_f767zi" CACHE STRING
+    "Target board support package (nucleo_f767zi or stm32f746g_disco)")
+set_property(CACHE REFLOW_BOARD PROPERTY STRINGS nucleo_f767zi stm32f746g_disco)
+
+if(REFLOW_BOARD STREQUAL "nucleo_f767zi")
+    set(REFLOW_STM32_DEVICE "STM32F767xx")
+    set(REFLOW_STARTUP_FILE "startup_stm32f767xx.s")
+    set(REFLOW_LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/boards/nucleo_f767zi/stm32f767xx_flash.ld")
+elseif(REFLOW_BOARD STREQUAL "stm32f746g_disco")
+    set(REFLOW_STM32_DEVICE "STM32F746xx")
+    set(REFLOW_STARTUP_FILE "startup_stm32f746xx.s")
+    set(REFLOW_LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/boards/stm32f746g_disco/stm32f746xx_flash.ld")
+else()
+    message(FATAL_ERROR
+        "reflow_oven: unsupported REFLOW_BOARD='${REFLOW_BOARD}' "
+        "(expected nucleo_f767zi or stm32f746g_disco)")
+endif()
+
+set(REFLOW_BOARD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/boards/${REFLOW_BOARD}")
+set(WS_HAL_STM32F7_DEVICE "${REFLOW_STM32_DEVICE}" CACHE STRING
+    "Target STM32F7 CMSIS device macro" FORCE)
+
 # Validate deps.json and link dependencies from $WS_ROOT/ws-libs/ (or CI build/_deps/).
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
 
 # --- ws_board: isolated boot-only board startup target (PRIVATE HAL) ---------
 add_library(ws_board STATIC
-    boards/stm32f746g_disco/board_init.c)
+    "${REFLOW_BOARD_DIR}/board_init.c")
 target_include_directories(ws_board PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
     "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
-    "${CMAKE_CURRENT_SOURCE_DIR}/boards/stm32f746g_disco")
+    "${REFLOW_BOARD_DIR}")
 target_link_libraries(ws_board
     PUBLIC ws-error-embedded-c
     PRIVATE ws-hal-stm32f7-embedded-c)
@@ -46,7 +70,8 @@ target_include_directories(reflow_drivers
         "${CMAKE_CURRENT_SOURCE_DIR}/src/drivers/max31855"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/user"
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware")
+        "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
+        "${REFLOW_BOARD_DIR}")
 target_link_libraries(reflow_drivers
     PUBLIC ws-error-embedded-c
     PRIVATE ws-hal-stm32f7-embedded-c)
@@ -77,7 +102,7 @@ add_executable(reflow_app
     app/main.c)
 target_link_libraries(reflow_app PRIVATE reflow_core)
 
-# --- target-only wiring (arm-none-eabi, STM32F746G-DISCO) --------------------
+# --- target-only wiring (arm-none-eabi, STM32F767ZI / STM32F746NG) -----------
 if(CMAKE_CROSSCOMPILING)
     enable_language(ASM)
 
@@ -87,7 +112,7 @@ if(CMAKE_CROSSCOMPILING)
         message(FATAL_ERROR "cmsis_device_f7 not available at '${_cmsis_dev_dir}'")
     endif()
 
-    set(_startup_src "${_cmsis_dev_dir}/Source/Templates/gcc/startup_stm32f746xx.s")
+    set(_startup_src "${_cmsis_dev_dir}/Source/Templates/gcc/${REFLOW_STARTUP_FILE}")
     set(_system_src "${_cmsis_dev_dir}/Source/Templates/system_stm32f7xx.c")
     if(NOT EXISTS "${_startup_src}" OR NOT EXISTS "${_system_src}")
         message(FATAL_ERROR "Expected CMSIS startup/system files missing under ${_cmsis_dev_dir}")
@@ -99,11 +124,11 @@ if(CMAKE_CROSSCOMPILING)
     target_include_directories(ws_stm32f7_startup PRIVATE
         "${_cmsis_core_dir}/CMSIS/Core/Include"
         "${_cmsis_dev_dir}/Include")
-    target_compile_definitions(ws_stm32f7_startup PRIVATE STM32F746xx)
+    target_compile_definitions(ws_stm32f7_startup PRIVATE ${REFLOW_STM32_DEVICE})
 
     target_link_libraries(reflow_app PRIVATE ws_stm32f7_startup)
     target_link_options(reflow_app PRIVATE
-        "-T${CMAKE_CURRENT_SOURCE_DIR}/boards/stm32f746g_disco/stm32f746xx_flash.ld"
+        "-T${REFLOW_LINKER_SCRIPT}"
         "LINKER:--gc-sections"
         "LINKER:--print-memory-usage"
         "LINKER:-Map=${CMAKE_BINARY_DIR}/reflow_app.map")
@@ -111,11 +136,11 @@ if(CMAKE_CROSSCOMPILING)
     add_custom_target(size-report
         COMMAND "${CMAKE_SIZE}" --format=berkeley "$<TARGET_FILE:reflow_app>"
         COMMAND "${CMAKE_SIZE}" --format=sysv "$<TARGET_FILE:reflow_app>"
-        COMMENT "size-report: flash = text + data, RAM = data + bss"
+        COMMENT "size-report (${REFLOW_BOARD}): flash = text + data, RAM = data + bss"
         VERBATIM)
     add_dependencies(size-report reflow_app)
 else()
-    # --- host-only Unity tests & Phase 0 interactive simulation harness ------
+    # --- host-only Unity tests & interactive simulation harness --------------
     enable_testing()
     add_executable(smoke_test
         tests/smoke_test.c)
@@ -124,6 +149,8 @@ else()
 
     add_executable(max31855_test
         tests/max31855_test.c)
+    target_include_directories(max31855_test PRIVATE
+        "${REFLOW_BOARD_DIR}")
     target_link_libraries(max31855_test PRIVATE reflow_drivers ws-hal-stm32f7-embedded-c unity)
     add_test(NAME max31855_test COMMAND max31855_test)
 
@@ -157,6 +184,7 @@ else()
     target_include_directories(sensing_safety_integration_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
         "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
+        "${REFLOW_BOARD_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
@@ -174,6 +202,7 @@ else()
     target_include_directories(reflow_sim PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
         "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
+        "${REFLOW_BOARD_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")

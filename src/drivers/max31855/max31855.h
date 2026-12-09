@@ -62,9 +62,10 @@ typedef struct {
 ws_max31855_error_t ws_max31855_decode_frame(uint32_t raw_frame, ws_max31855_reading_t *out);
 
 /**
- * @brief Initialize the board-wired MAX31855 on SPI2 (PI1 SCK, PB14 MISO, AF5) + PA8 CS.
+ * @brief Initialize the board-wired MAX31855 SPI peripheral and CS GPIO.
  *
- * Pin assignment matches hardware/wiring/pin_map.md (frozen schematic).
+ * Pin assignment comes from the active board's `board_pins.h` (SPI1 PA5/PA6 +
+ * PD14 CS on NUCLEO-F767ZI; SPI2 PI1/PB14 + PA8 CS on STM32F746G-DISCO).
  */
 ws_max31855_error_t ws_max31855_hw_init(void);
 

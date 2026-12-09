@@ -24,6 +24,7 @@
 
 #include <app_cfg.h>
 #include <board.h>
+#include <board_pins.h>
 #include <max31855.h>
 #include <reflow_events.h>
 #include <safety_monitor.h>
@@ -134,7 +135,7 @@ static void s_p2_queue_spi_frame(uint32_t frame)
         (uint8_t)(frame >> 8),
         (uint8_t)frame,
     };
-    ws_spi_fake_queue_rx(WS_SPI_2, b, sizeof(b));
+    ws_spi_fake_queue_rx(WS_BOARD_MAX31855_SPI, b, sizeof(b));
 }
 
 static void s_p2_init(void)
@@ -222,8 +223,8 @@ static void s_p2_print_events(void)
                    (unsigned)e.actor.role);
         }
     }
-    printf("    [SAFE] output_allowed=%s  PI2_SSR=%s  active_fault_mask=0x%04X\n",
-           ws_safety_monitor_is_output_allowed(&s_p2_safety) ? "YES" : "NO",
+    printf("    [SAFE] output_allowed=%s  %s_SSR=%s  active_fault_mask=0x%04X\n",
+           ws_safety_monitor_is_output_allowed(&s_p2_safety) ? "YES" : "NO", WS_BOARD_SSR_NAME,
            ws_board_ssr_is_on() ? "ON" : "OFF",
            (unsigned)ws_safety_monitor_active_mask(&s_p2_safety));
 }
@@ -244,14 +245,14 @@ static void s_cmd_sensor(const char *arg)
     } else if (strcmp(arg, "noise") == 0) {
         s_p2_queue_spi_frame(0xFFFFFFFFu);
     } else if (strcmp(arg, "spi_err") == 0) {
-        ws_spi_fake_set_timeout(WS_SPI_2, true);
+        ws_spi_fake_set_timeout(WS_BOARD_MAX31855_SPI, true);
     } else {
         const double tc_c = strtod(arg, NULL);
         const int32_t quarters = (int32_t)(tc_c * 4.0);
         s_p2_queue_spi_frame(s_p2_pack_frame(quarters, 400, 0u));
     }
     (void)ws_temp_sampling_step(&s_p2_temp, NULL);
-    ws_spi_fake_set_timeout(WS_SPI_2, false);
+    ws_spi_fake_set_timeout(WS_BOARD_MAX31855_SPI, false);
     (void)ws_safety_monitor_step(&s_p2_safety);
     s_p2_print_events();
 }
@@ -546,10 +547,10 @@ static void s_print_banner(const char *title)
 static void s_drain_uart_capture(const char *label)
 {
     uint8_t buf[256];
-    const size_t n = ws_uart_fake_take_output(WS_UART_1, buf, sizeof(buf) - 1u);
+    const size_t n = ws_uart_fake_take_output(WS_BOARD_CONSOLE_UART, buf, sizeof(buf) - 1u);
     buf[n] = '\0';
     if (n > 0u) {
-        printf("  USART1 VCP capture (%s, %zu B): \"", label, n);
+        printf("  %s VCP capture (%s, %zu B): \"", WS_BOARD_CONSOLE_UART_NAME, label, n);
         for (size_t i = 0u; i < n; ++i) {
             if (buf[i] == '\n') {
                 fputs("\\n", stdout);
@@ -561,7 +562,7 @@ static void s_drain_uart_capture(const char *label)
         }
         printf("\"\n");
     } else {
-        printf("  USART1 VCP capture (%s): (empty)\n", label);
+        printf("  %s VCP capture (%s): (empty)\n", WS_BOARD_CONSOLE_UART_NAME, label);
     }
 }
 
@@ -583,17 +584,17 @@ static void s_print_board_state(void)
     ws_rcc_fake_state_t rcc;
     ws_rcc_fake_get_state(&rcc);
 
-    ws_gpio_fake_pin_state_t pa9;
-    ws_gpio_fake_pin_state_t pb7;
-    (void)ws_gpio_fake_get_pin_state(WS_GPIO_PORT_A, 9u, &pa9);
-    (void)ws_gpio_fake_get_pin_state(WS_GPIO_PORT_B, 7u, &pb7);
+    ws_gpio_fake_pin_state_t tx_pin;
+    ws_gpio_fake_pin_state_t rx_pin;
+    (void)ws_gpio_fake_get_pin_state(WS_BOARD_CONSOLE_TX_PORT, WS_BOARD_CONSOLE_TX_PIN, &tx_pin);
+    (void)ws_gpio_fake_get_pin_state(WS_BOARD_CONSOLE_RX_PORT, WS_BOARD_CONSOLE_RX_PIN, &rx_pin);
 
     const uint64_t now_us = ws_time_us();
     const ws_app_status_t st = ws_app_status();
 
-    printf("  [Clock Tree — STM32F746G-DISCO simulated RCC]\n");
+    printf("  [Clock Tree — %s simulated RCC]\n", ws_board_name());
     printf("    HSE      : %.1f MHz (%s)\n", (double)rcc.hse_hz / 1.0e6,
-           rcc.hse_bypass ? "active oscillator bypass / UM1907 X2" : "crystal");
+           rcc.hse_bypass ? "external clock bypass" : "crystal");
     printf("    PLL      : M=%" PRIu32 " N=%" PRIu32 " P=%" PRIu32 " -> SYSCLK=%.1f MHz\n",
            rcc.pll_m, rcc.pll_n, rcc.pll_p, (double)rcc.sysclk_hz / 1.0e6);
     printf("    Buses    : APB1=%.1f MHz (/%u), APB1_TIM2=%.1f MHz, APB2=%.1f MHz (/%u)\n",
@@ -602,14 +603,16 @@ static void s_print_board_state(void)
            (unsigned)rcc.apb2_prescaler);
     printf("    Flash/PWR: %" PRIu32 " wait states, Over-Drive=%s\n", rcc.flash_ws,
            rcc.overdrive ? "ON (>180 MHz)" : "OFF");
-    printf("    Clocks ON: TIM2=%s  USART1=%s  GPIOA=%s  GPIOB=%s\n",
+    printf("    Clocks ON: TIM2=%s  %s=%s  TX_PORT=%s  RX_PORT=%s\n",
            ws_rcc_fake_periph_enabled(WS_RCC_PERIPH_TIM2) ? "ON" : "off",
-           ws_rcc_fake_periph_enabled(WS_RCC_PERIPH_USART1) ? "ON" : "off",
-           ws_rcc_fake_port_enabled(WS_GPIO_PORT_A) ? "ON" : "off",
-           ws_rcc_fake_port_enabled(WS_GPIO_PORT_B) ? "ON" : "off");
-    printf("    VCP Pins : PA9(TX)=%s AF%u %s | PB7(RX)=%s AF%u %s\n", s_gpio_mode_str(pa9.mode),
-           (unsigned)pa9.af, s_gpio_pull_str(pa9.pull), s_gpio_mode_str(pb7.mode), (unsigned)pb7.af,
-           s_gpio_pull_str(pb7.pull));
+           WS_BOARD_CONSOLE_UART_NAME,
+           ws_rcc_fake_periph_enabled(WS_BOARD_CONSOLE_RCC_PERIPH) ? "ON" : "off",
+           ws_rcc_fake_port_enabled(WS_BOARD_CONSOLE_TX_PORT) ? "ON" : "off",
+           ws_rcc_fake_port_enabled(WS_BOARD_CONSOLE_RX_PORT) ? "ON" : "off");
+    printf("    VCP Pins : %s(TX)=%s AF%u %s | %s(RX)=%s AF%u %s\n", WS_BOARD_CONSOLE_TX_NAME,
+           s_gpio_mode_str(tx_pin.mode), (unsigned)tx_pin.af, s_gpio_pull_str(tx_pin.pull),
+           WS_BOARD_CONSOLE_RX_NAME, s_gpio_mode_str(rx_pin.mode), (unsigned)rx_pin.af,
+           s_gpio_pull_str(rx_pin.pull));
     printf("  [Timebase & App]\n");
     printf("    TIM2 64b : %" PRIu64 " us (%.3f ms)%s\n", now_us, (double)now_us / 1000.0,
            now_us > 0xFFFFFFFFULL ? "  <-- PAST 32-bit 71.5-min wrap!" : "");
@@ -643,13 +646,13 @@ static void s_sim_boot(void)
         return;
     }
 
-    /* Wire an observable UART1 handle to inspect RX fault clearing directly. */
+    /* Wire an observable console UART handle to inspect RX fault clearing directly. */
     const ws_uart_cfg_t u1_cfg = {
-        .instance = WS_UART_1,
+        .instance = WS_BOARD_CONSOLE_UART,
         .baud = 115200u,
-        .tx_pin = { .port = WS_GPIO_PORT_A, .pin = 9u },
-        .rx_pin = { .port = WS_GPIO_PORT_B, .pin = 7u },
-        .af = 7u,
+        .tx_pin = { .port = WS_BOARD_CONSOLE_TX_PORT, .pin = WS_BOARD_CONSOLE_TX_PIN },
+        .rx_pin = { .port = WS_BOARD_CONSOLE_RX_PORT, .pin = WS_BOARD_CONSOLE_RX_PIN },
+        .af = WS_BOARD_CONSOLE_AF,
     };
     (void)ws_uart_init(&s_sim_uart1, &u1_cfg);
 
@@ -839,9 +842,10 @@ static void s_cmd_fault(const char *kind)
     }
 
     if (strcmp(kind, "uart_stall") == 0) {
-        ws_uart_fake_set_tx_stall(WS_UART_1, true);
+        ws_uart_fake_set_tx_stall(WS_BOARD_CONSOLE_UART, true);
         const uint64_t t0 = ws_time_us();
-        printf("  Injected USART1 TX stall -> attempting ws_board_console_write(\"status\\n\"):\n");
+        printf("  Injected %s TX stall -> attempting ws_board_console_write(\"status\\n\"):\n",
+               WS_BOARD_CONSOLE_UART_NAME);
         const ws_board_error_t err = ws_board_console_write("status\n");
         const uint64_t dt_ms = (ws_time_us() - t0) / 1000ULL;
         if (WS_FAILED(err)) {
@@ -853,9 +857,10 @@ static void s_cmd_fault(const char *kind)
         }
     } else if (strcmp(kind, "uart_ore") == 0) {
         const uint8_t bytes[] = { 'O', 'K' };
-        ws_uart_fake_inject_rx(WS_UART_1, bytes, sizeof(bytes));
-        ws_uart_fake_inject_overrun(WS_UART_1);
-        printf("  Injected USART1 RX bytes \"OK\" + hardware Overrun (ORE) latch.\n");
+        ws_uart_fake_inject_rx(WS_BOARD_CONSOLE_UART, bytes, sizeof(bytes));
+        ws_uart_fake_inject_overrun(WS_BOARD_CONSOLE_UART);
+        printf("  Injected %s RX bytes \"OK\" + hardware Overrun (ORE) latch.\n",
+               WS_BOARD_CONSOLE_UART_NAME);
         uint8_t b = 0u;
         const ws_uart_error_t e1 = ws_uart_read_byte(&s_sim_uart1, &b);
         s_print_error_detail(s_uart_code_str(e1.code), e1.severity, e1.source, e1.message,
@@ -868,8 +873,8 @@ static void s_cmd_fault(const char *kind)
                isprint(b) ? (char)b : '?', (unsigned)b);
     } else if (strcmp(kind, "uart_rx_err") == 0) {
         const uint8_t bytes[] = { 0xFFu, 'A' };
-        ws_uart_fake_inject_rx(WS_UART_1, bytes, sizeof(bytes));
-        ws_uart_fake_inject_rx_error(WS_UART_1);
+        ws_uart_fake_inject_rx(WS_BOARD_CONSOLE_UART, bytes, sizeof(bytes));
+        ws_uart_fake_inject_rx_error(WS_BOARD_CONSOLE_UART);
         printf("  Injected corrupted byte 0xFF + valid byte 'A' + FE/NE/PE latch.\n");
         uint8_t b = 0u;
         const ws_uart_error_t e1 = ws_uart_read_byte(&s_sim_uart1, &b);
@@ -924,8 +929,9 @@ static void s_cmd_recover(const char *kind)
         return;
     }
     if (strcmp(kind, "uart_stall") == 0) {
-        ws_uart_fake_set_tx_stall(WS_UART_1, false);
-        printf("  Cleared USART1 TX stall -> verifying console write:\n  > ");
+        ws_uart_fake_set_tx_stall(WS_BOARD_CONSOLE_UART, false);
+        printf("  Cleared %s TX stall -> verifying console write:\n  > ",
+               WS_BOARD_CONSOLE_UART_NAME);
         const ws_board_error_t err = ws_board_console_write("console recovered\n");
         printf("  ws_board_console_write() -> %s\n", s_board_code_str(err.code));
         s_drain_uart_capture("post-recovery");

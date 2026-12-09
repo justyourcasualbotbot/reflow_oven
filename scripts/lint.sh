@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # scripts/lint.sh — canonical static-analysis entry for reflow_oven (clang-tidy).
+#
+# Lints all common sources against host-debug (active NUCLEO-F767ZI board) AND
+# lints preserved boards/stm32f746g_disco/ against host-disco-debug so neither
+# board support package can rot silently.
 
 set -euo pipefail
 
@@ -20,34 +24,46 @@ if [ "$#" -ne 0 ]; then
     exit 2
 fi
 
-db="build/host-debug/compile_commands.json"
-if [ ! -f "$db" ]; then
-    echo "[lint] $db missing — building host-debug first"
-    scripts/build.sh host-debug
-fi
-[ -f "$db" ] || { echo "lint.sh: error: $db missing" >&2; exit 1; }
+for preset in host-debug host-disco-debug; do
+    db="build/$preset/compile_commands.json"
+    if [ ! -f "$db" ]; then
+        echo "[lint] $db missing — building $preset first"
+        scripts/build.sh "$preset"
+    fi
+    [ -f "$db" ] || { echo "lint.sh: error: $db missing" >&2; exit 1; }
+done
 command -v clang-tidy >/dev/null 2>&1 || { echo "lint.sh: error: clang-tidy not found" >&2; exit 2; }
 
-mapfile -t files < <(find app src boards tests -type f -name '*.c' | sort)
-if [ "${#files[@]}" -eq 0 ]; then
-    echo "[lint] no .c files found — nothing to lint"
-    exit 0
-fi
+run_tidy() {
+    local db_dir="$1"
+    shift
+    local files=("$@")
+    if [ "${#files[@]}" -eq 0 ]; then
+        return 0
+    fi
+    echo "[lint] clang-tidy -p $db_dir (${#files[@]} translation unit(s))"
+    set +e
+    local out
+    out="$(clang-tidy -p "$db_dir" \
+        --header-filter='.*/(app|src|include|config|boards|tests)/.*' \
+        "${files[@]}" 2>&1)"
+    local rc=$?
+    set -e
+    printf '%s\n' "$out"
 
-echo "[lint] clang-tidy -p build/host-debug (${#files[@]} translation unit(s))"
-set +e
-out="$(clang-tidy -p build/host-debug \
-    --header-filter='.*/(app|src|include|config|boards|tests)/.*' \
-    "${files[@]}" 2>&1)"
-rc=$?
-set -e
-printf '%s\n' "$out"
+    local warnings errors
+    warnings="$(printf '%s\n' "$out" | grep -c 'warning:' || true)"
+    errors="$(printf '%s\n' "$out" | grep -c 'error:' || true)"
 
-warnings="$(printf '%s\n' "$out" | grep -c 'warning:' || true)"
-errors="$(printf '%s\n' "$out" | grep -c 'error:' || true)"
+    if [ "$rc" -ne 0 ] || [ "$warnings" -gt 0 ] || [ "$errors" -gt 0 ]; then
+        echo "[lint] FAIL ($db_dir): $warnings warning(s), $errors error(s) (rc=$rc)" >&2
+        exit 1
+    fi
+}
 
-if [ "$rc" -ne 0 ] || [ "$warnings" -gt 0 ] || [ "$errors" -gt 0 ]; then
-    echo "[lint] FAIL: $warnings warning(s), $errors error(s) (rc=$rc)" >&2
-    exit 1
-fi
-echo "[lint] OK: 0 findings"
+mapfile -t nucleo_files < <(find app src boards/nucleo_f767zi tests -type f -name '*.c' | sort)
+mapfile -t disco_files < <(find boards/stm32f746g_disco src/drivers -type f -name '*.c' | sort)
+
+run_tidy "build/host-debug" "${nucleo_files[@]}"
+run_tidy "build/host-disco-debug" "${disco_files[@]}"
+echo "[lint] OK: 0 findings (both NUCLEO-F767ZI and STM32F746G-DISCO)"

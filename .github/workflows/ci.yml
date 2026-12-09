@@ -1,8 +1,9 @@
 # .github/workflows/ci.yml — reflow_oven CI gates (push + PR).
 #
 # Invokes ONLY the canonical command set inside the pinned stm32 workspace image:
-#   Gate 1 (build):  scripts/build.sh all (host-debug, host-release, target-debug,
-#                    target-release + flash/RAM budget enforcement)
+#   Gate 1 (build):  scripts/build.sh all (host-debug, host-release, host-disco-debug,
+#                    target-debug/release [NUCLEO-F767ZI], target-disco-debug/release
+#                    [STM32F746G-DISCO] + Gate-1 flash/RAM budget enforcement)
 #   Gate 2 (unit):   scripts/test.sh (Unity host tests + standalone base libs)
 #                    + scripts/lint.sh + scripts/format.sh --check
 #   Gate 3 / Gate 4: hardware-attached / lead sign-off (not run in blind CI)

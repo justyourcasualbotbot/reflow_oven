@@ -172,7 +172,7 @@ ws_app_error_t ws_app_start(const char *config_path)
     if (WS_FAILED(ws_max31855_hw_init())) {
         ws_board_ssr_set(false);
         return WS_ERR(ws_app_error_t, WS_APP_BOARD_INIT_FAILED, WS_SEVERITY_FATAL,
-                      "MAX31855 SPI2 init failed", "ws_app.start");
+                      "MAX31855 SPI init failed", "ws_app.start");
     }
     if (WS_FAILED(ws_bus_init(&s_bus, &k_bus_cfg))) {
         ws_board_ssr_set(false);
@@ -215,6 +215,8 @@ ws_app_error_t ws_app_start(const char *config_path)
 
     s_running = true;
     s_hello_emitted = false;
+    ws_board_led_set(WS_BOARD_LED_STATUS, true);
+    ws_board_led_set(WS_BOARD_LED_FAULT, false);
 #if !defined(REFLOW_PLATFORM_HOST)
     s_last_telemetry_ms = (ws_time_ms_t)(ws_board_time_us() / UINT64_C(1000));
 #endif
@@ -279,6 +281,7 @@ void ws_app_step(void)
     (void)ws_bus_dispatch(&s_bus);
     (void)ws_temp_sampling_step(&s_temp_sampling, NULL);
     (void)ws_safety_monitor_step(&s_safety_monitor);
+    ws_board_led_set(WS_BOARD_LED_FAULT, ws_safety_monitor_active_mask(&s_safety_monitor) != 0u);
 
 #if defined(REFLOW_PLATFORM_HOST)
     /* On host smoke runs, stop cleanly after emitting the hello banner and one step. */
@@ -297,6 +300,8 @@ void ws_app_step(void)
 void ws_app_panic(const char *reason)
 {
     ws_board_ssr_set(false);
+    ws_board_led_set(WS_BOARD_LED_STATUS, false);
+    ws_board_led_set(WS_BOARD_LED_FAULT, true);
     s_running = false;
 #if WS_CFG_CONSOLE_ENABLE
     (void)ws_board_console_write("PANIC: ");

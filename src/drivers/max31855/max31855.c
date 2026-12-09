@@ -1,17 +1,17 @@
 /**
  * @file max31855.c
- * @brief MAX31855 K-type thermocouple driver implementation (P2.S2.T1).
+ * @brief MAX31855 K-type thermocouple driver implementation (P2.S2.T1 / P2.S4.T2).
  *
- * Compiled inside `reflow_drivers` with PRIVATE access to ws-hal-stm32f7.
- * Verified pin map (hardware/wiring/pin_map.md):
- *   - SPI2 SCK  : PI1  (CN7.6 / D13, AF5)
- *   - SPI2 MISO : PB14 (CN7.5 / D12, AF5)
- *   - CS (low)  : PA8  (CN7.3 / D10, GPIO push-pull, external 10k pull-up R3)
- *   - Clock     : <= 5 MHz (SPI2 APB1 54 MHz / 16 = 3.375 MHz), Mode 0
+ * Compiled inside `reflow_drivers` with PRIVATE access to ws-hal-stm32f7 and
+ * the active board's `board_pins.h`:
+ *   - NUCLEO-F767ZI:   SPI1 (PA5 SCK, PA6 MISO, AF5, 108 MHz/32 = 3.375 MHz) + PD14 CS
+ *   - STM32F746G-DISCO: SPI2 (PI1 SCK, PB14 MISO, AF5, 54 MHz/16 = 3.375 MHz) + PA8 CS
+ *   - Clock: <= 5 MHz, Mode 0, read-only (MOSI unused).
  */
 #include <stddef.h>
 
 #include <app_cfg.h>
+#include <board_pins.h>
 #include <max31855.h>
 #include <ws/hal/stm32f7/gpio.h>
 #include <ws/hal/stm32f7/spi.h>
@@ -23,8 +23,11 @@
 #define WS_MAX31855_BIT_FAULT (1u << 16)
 #define WS_MAX31855_BIT_RESERVED_3 (1u << 3)
 
-static ws_spi_t s_spi2;
-static ws_gpio_t s_cs_pin = { .port = WS_GPIO_PORT_A, .pin = 8u };
+static ws_spi_t s_spi;
+static ws_gpio_t s_cs_pin = {
+    .port = WS_BOARD_MAX31855_CS_PORT,
+    .pin = WS_BOARD_MAX31855_CS_PIN,
+};
 static bool s_hw_ready = false;
 
 static int32_t s_sign_extend_14(uint32_t u14)
@@ -123,23 +126,23 @@ ws_max31855_error_t ws_max31855_hw_init(void)
     };
     if (WS_FAILED(ws_gpio_init(&s_cs_pin, &cs_cfg)) || WS_FAILED(ws_gpio_write(&s_cs_pin, true))) {
         return WS_ERR(ws_max31855_error_t, WS_MAX31855_BAD_CONFIG, WS_SEVERITY_FATAL,
-                      "MAX31855 PA8 CS init failed", "max31855.hw_init");
+                      "MAX31855 " WS_BOARD_MAX31855_CS_NAME " CS init failed", "max31855.hw_init");
     }
 
     const ws_spi_cfg_t spi_cfg = {
-        .instance = WS_SPI_2,
+        .instance = WS_BOARD_MAX31855_SPI,
         .max_hz = WS_CFG_MAX31855_MAX_HZ,
         .mode = WS_SPI_MODE_0,
-        .sck_pin = { .port = WS_GPIO_PORT_I, .pin = 1u },
-        .miso_pin = { .port = WS_GPIO_PORT_B, .pin = 14u },
-        .mosi_pin = { .port = WS_GPIO_PORT_B, .pin = 15u },
+        .sck_pin = { .port = WS_BOARD_MAX31855_SCK_PORT, .pin = WS_BOARD_MAX31855_SCK_PIN },
+        .miso_pin = { .port = WS_BOARD_MAX31855_MISO_PORT, .pin = WS_BOARD_MAX31855_MISO_PIN },
+        .mosi_pin = { .port = WS_BOARD_MAX31855_MOSI_PORT, .pin = WS_BOARD_MAX31855_MOSI_PIN },
         .use_miso = true,
         .use_mosi = false,
-        .af = 5u,
+        .af = WS_BOARD_MAX31855_SPI_AF,
     };
-    if (WS_FAILED(ws_spi_init(&s_spi2, &spi_cfg))) {
+    if (WS_FAILED(ws_spi_init(&s_spi, &spi_cfg))) {
         return WS_ERR(ws_max31855_error_t, WS_MAX31855_BAD_CONFIG, WS_SEVERITY_FATAL,
-                      "MAX31855 SPI2 init failed", "max31855.hw_init");
+                      "MAX31855 " WS_BOARD_MAX31855_SPI_NAME " init failed", "max31855.hw_init");
     }
 
     s_hw_ready = true;
@@ -165,14 +168,14 @@ ws_max31855_error_t ws_max31855_hw_read(void *ctx, ws_max31855_reading_t *out)
 
     uint8_t raw_bytes[4] = { 0u, 0u, 0u, 0u };
     const ws_spi_error_t serr =
-        ws_spi_read(&s_spi2, raw_bytes, sizeof(raw_bytes), WS_CFG_SPI_TIMEOUT_MS);
+        ws_spi_read(&s_spi, raw_bytes, sizeof(raw_bytes), WS_CFG_SPI_TIMEOUT_MS);
 
     /* Always deassert CS HIGH regardless of SPI outcome. */
     (void)ws_gpio_write(&s_cs_pin, true);
 
     if (WS_FAILED(serr)) {
         return WS_ERR(ws_max31855_error_t, WS_MAX31855_SPI_COMM, WS_SEVERITY_DEGRADED,
-                      "MAX31855 SPI2 read failed", "max31855.hw_read");
+                      "MAX31855 " WS_BOARD_MAX31855_SPI_NAME " read failed", "max31855.hw_read");
     }
 
     const uint32_t frame = ((uint32_t)raw_bytes[0] << 24) | ((uint32_t)raw_bytes[1] << 16) |

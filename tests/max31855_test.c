@@ -10,6 +10,7 @@
 
 #include <unity.h>
 
+#include <board_pins.h>
 #include <max31855.h>
 #include <ws/hal/stm32f7/gpio.h>
 #include <ws/hal/stm32f7/rcc.h>
@@ -32,7 +33,7 @@ static void s_queue_frame(uint32_t frame)
         (uint8_t)(frame >> 8),
         (uint8_t)frame,
     };
-    ws_spi_fake_queue_rx(WS_SPI_2, bytes, sizeof(bytes));
+    ws_spi_fake_queue_rx(WS_BOARD_MAX31855_SPI, bytes, sizeof(bytes));
 }
 
 void setUp(void)
@@ -43,8 +44,8 @@ void setUp(void)
     ws_spi_fake_reset();
 
     const ws_rcc_cfg_t rcc_cfg = {
-        .hse_hz = 25000000u,
-        .hse_bypass = true,
+        .hse_hz = WS_BOARD_HSE_HZ,
+        .hse_bypass = WS_BOARD_HSE_BYPASS,
         .sysclk_hz = 216000000u,
         .apb1_hz = 54000000u,
         .apb2_hz = 108000000u,
@@ -148,37 +149,41 @@ static void test_decode_noise_and_corrupt_frames(void)
     TEST_ASSERT_EQUAL_INT(WS_MAX31855_BAD_CONFIG, ws_max31855_decode_frame(valid, NULL).code);
 }
 
-static void test_hw_read_over_spi2_and_cs_recovery(void)
+static void test_hw_read_over_board_spi_and_cs_recovery(void)
 {
     TEST_ASSERT_TRUE(WS_OK(ws_max31855_hw_init()));
     TEST_ASSERT_TRUE(ws_max31855_hw_is_ready());
-    TEST_ASSERT_EQUAL_UINT32(3375000u, ws_spi_fake_actual_hz(WS_SPI_2));
+    /* Both SPI1 (APB2 108 MHz / 32) and SPI2 (APB1 54 MHz / 16) derive 3.375 MHz <= 5 MHz. */
+    TEST_ASSERT_EQUAL_UINT32(3375000u, ws_spi_fake_actual_hz(WS_BOARD_MAX31855_SPI));
 
-    /* PA8 CS must idle HIGH after init. */
+    /* Board CS pin must idle HIGH after init. */
     ws_gpio_fake_pin_state_t cs = { 0 };
-    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_GPIO_PORT_A, 8u, &cs));
+    TEST_ASSERT_TRUE(
+        ws_gpio_fake_get_pin_state(WS_BOARD_MAX31855_CS_PORT, WS_BOARD_MAX31855_CS_PIN, &cs));
     TEST_ASSERT_TRUE(cs.configured);
     TEST_ASSERT_TRUE(cs.level);
 
-    /* Script a 180.50 C frame over SPI2. */
+    /* Script a 180.50 C frame over the board SPI peripheral. */
     s_queue_frame(s_pack_frame(722, 432, 0u));
     ws_max31855_reading_t r = { 0 };
     TEST_ASSERT_TRUE(WS_OK(ws_max31855_hw_read(NULL, &r)));
     TEST_ASSERT_EQUAL_INT32(18050, r.thermocouple_centi_c);
     TEST_ASSERT_EQUAL_INT32(2700, r.internal_centi_c);
-    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_GPIO_PORT_A, 8u, &cs));
+    TEST_ASSERT_TRUE(
+        ws_gpio_fake_get_pin_state(WS_BOARD_MAX31855_CS_PORT, WS_BOARD_MAX31855_CS_PIN, &cs));
     TEST_ASSERT_TRUE(cs.level);
 
     /* SPI timeout / bus error maps to WS_MAX31855_SPI_COMM and still deasserts CS HIGH. */
-    ws_spi_fake_set_timeout(WS_SPI_2, true);
+    ws_spi_fake_set_timeout(WS_BOARD_MAX31855_SPI, true);
     TEST_ASSERT_EQUAL_INT(WS_MAX31855_SPI_COMM, ws_max31855_hw_read(NULL, &r).code);
-    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(WS_GPIO_PORT_A, 8u, &cs));
+    TEST_ASSERT_TRUE(
+        ws_gpio_fake_get_pin_state(WS_BOARD_MAX31855_CS_PORT, WS_BOARD_MAX31855_CS_PIN, &cs));
     TEST_ASSERT_TRUE(cs.level);
-    ws_spi_fake_set_timeout(WS_SPI_2, false);
+    ws_spi_fake_set_timeout(WS_BOARD_MAX31855_SPI, false);
 
-    ws_spi_fake_set_bus_error(WS_SPI_2, true);
+    ws_spi_fake_set_bus_error(WS_BOARD_MAX31855_SPI, true);
     TEST_ASSERT_EQUAL_INT(WS_MAX31855_SPI_COMM, ws_max31855_hw_read(NULL, &r).code);
-    ws_spi_fake_set_bus_error(WS_SPI_2, false);
+    ws_spi_fake_set_bus_error(WS_BOARD_MAX31855_SPI, false);
 }
 
 int main(void)
@@ -188,6 +193,6 @@ int main(void)
     RUN_TEST(test_decode_zero_and_negative_temps);
     RUN_TEST(test_decode_open_and_short_faults);
     RUN_TEST(test_decode_noise_and_corrupt_frames);
-    RUN_TEST(test_hw_read_over_spi2_and_cs_recovery);
+    RUN_TEST(test_hw_read_over_board_spi_and_cs_recovery);
     return UNITY_END();
 }
