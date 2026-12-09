@@ -233,3 +233,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/gates/phase_2_gate.md
 - commit: phase-2 (annotated tag)
 - notes: recorded lead sign-offs in hardware/notes/bringup_sensing.md and hardware/safety/bench_bringup_workbook.md, refreshed docs/gates/phase_2_gate.md, and cut annotated tag `phase-2`. Proceeding immediately into Phase 3 Stage 1 (P3.S1.T1).
+
+## P3.S1.T1 — HAL `timer.h` (`v0.4.0`) + windowed SSR heater output driver
+- date: 2026-12-10
+- outcome: done
+- tests: ws-hal-stm32f7-embedded-c v0.4.0 standalone 6/6 ctest + STM32F746xx/STM32F767xx cross-check PASS; reflow_oven 7/7 CMake presets green (target-release 27,412 B flash / 5,688 B RAM, target-disco-release 27,196 B flash / 5,680 B RAM, heater_output.c.obj 2,872 B text / 27 B RAM, zero heap symbols); 6/6 Unity suites PASS across host-debug, host-release, and host-disco-debug (incl. 7 tests in heater_output_test covering default-off at init/re-init, 2 s window boundaries, mid-window buffering, immediate 0% cut, min-off-time clamping & post-force_off hold, min-on sliver suppression, and end-to-end TIM6 + board SSR GPIO PF12/PI2); clang-tidy 0 findings (both boards); clang-format clean
+- handoff: src/drivers/heater_output/heater_output.h
+- commit: main
+- notes: released ws-hal-stm32f7-embedded-c v0.4.0 (37dbd1d) with APB1 basic timers TIM6/TIM7 (exact zero-drift PSC=35/ARR=59999 for 20 ms at 108 MHz, Cortex-M7 ARM AN321 SR read-back + DSB/ISB barriers, NVIC priority 6 for FreeRTOS safety) and pinned in deps.json; implemented HAL-free behavioral API in src/drivers/heater_output/heater_output.{h,c} with Tier-1 defaults in config/firmware/app_cfg.h (2000 ms window, 20 ms tick = 1x 50 Hz AC cycle, 200 ms min-off, 100 ms min-on). Ready for P3.S2.T1 (profile engine).

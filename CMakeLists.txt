@@ -64,10 +64,12 @@ endif()
 
 # --- reflow_drivers: hardware peripheral drivers (PRIVATE HAL, HAL-free API) -
 add_library(reflow_drivers STATIC
-    src/drivers/max31855/max31855.c)
+    src/drivers/max31855/max31855.c
+    src/drivers/heater_output/heater_output.c)
 target_include_directories(reflow_drivers
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src/drivers/max31855"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/drivers/heater_output"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/user"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
@@ -153,6 +155,13 @@ else()
         "${REFLOW_BOARD_DIR}")
     target_link_libraries(max31855_test PRIVATE reflow_drivers ws-hal-stm32f7-embedded-c unity)
     add_test(NAME max31855_test COMMAND max31855_test)
+
+    add_executable(heater_output_test
+        tests/heater_output_test.c)
+    target_include_directories(heater_output_test PRIVATE
+        "${REFLOW_BOARD_DIR}")
+    target_link_libraries(heater_output_test PRIVATE reflow_drivers ws-hal-stm32f7-embedded-c unity)
+    add_test(NAME heater_output_test COMMAND heater_output_test)
 
     add_executable(temp_sampling_test
         tests/temp_sampling_test.c)

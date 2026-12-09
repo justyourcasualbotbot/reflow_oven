@@ -20,4 +20,10 @@
 #define WS_CFG_SAFETY_STALE_TIMEOUT_MS 1000u
 #define WS_CFG_SAFETY_OUTPUT_TIMEOUT_MS 5000u
 
+/* Phase 3 heater output defaults (50 Hz NZ mains -> 20 ms full cycle, 2 s control window). */
+#define WS_CFG_HEATER_WINDOW_MS 2000u
+#define WS_CFG_HEATER_TICK_MS 20u
+#define WS_CFG_HEATER_MIN_OFF_MS 200u
+#define WS_CFG_HEATER_MIN_ON_MS 100u
+
 #endif /* WS_APP_CFG_H */
