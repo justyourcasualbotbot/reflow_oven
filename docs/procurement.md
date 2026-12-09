@@ -70,6 +70,20 @@ All links are live searches — **DigiKey** and **Mouser** both ship to NZ (watc
 
 ---
 
+## 4. 2026-12-09 Pivot Additions — ESP32 Wireless Bridge, Replacement DISCO & Protection Spares
+
+Added following the 2026-12-09 strategic pivot (`NUCLEO-F767ZI` active dev board → Web UI + C++23 server → ESP32 wireless bridge → Phase 6 dedicated screen on replacement `STM32F746G-DISCO`) and `HZ-06` / bench learnings. See also unified BOM [`hardware/bom/project_master_bom.csv`](../hardware/bom/project_master_bom.csv).
+
+| Part | Phase | Target Spec | Notes / Search |
+|---|---|---|---|
+| **ESP32 Wi-Fi Dev Board** | **Phase 5** | Official Espressif **`ESP32-S3-DevKitC-1`** or **`ESP32-DevKitC-32E`** (`ESP32-WROOM-32E`) with **built-in 5 V → 3.3 V LDO (≥ 500–800 mA)** | First-class **ESP-IDF** (C/C++) support. Power its `5V` pin directly from the LM2596 5 V buck rail so 350–500 mA Wi-Fi TX bursts never load the STM32's 3.3 V LDO. [DigiKey](https://www.digikey.com/en/products?keywords=ESP32-DevKitC) · [Mouser](https://www.mouser.com/c/?q=ESP32-DevKitC) |
+| **Replacement `STM32F746G-DISCO`** | **Phase 6** | STMicroelectronics **`32F746GDISCOVERY`** (`MB1191`) | Replaces unit #1 (which shorted on `3.3 V` at `U9` during `P1.S2.T1` Stage 3); reuses preserved `boards/stm32f746g_disco/`. [DigiKey](https://www.digikey.com/en/products?keywords=32F746GDISCOVERY) · [Mouser](https://www.mouser.com/c/?q=32F746GDISCOVERY) |
+| **Standalone 3.3 V LDO *(optional / P8)*** | **P5 / P8** | **`LD1117V33`** or **`LM1117T-3.3`** (`800 mA`, TO-220) + `10 µF` caps | Only needed if using a bare ESP32 module (or on Phase 8 custom PCB). |
+| **5 V Rail Protection (`HZ-06`)** | **P1 / P8** | **`P6KE6.8A`** (THT TVS) + **`1.1 A` PTC polyfuse** (`MF-R110` / `RXEF110`) | Clamps buck overvoltage and limits accidental short current on the 5 V MCU/ESP32 bus. |
+| **Passives / Upgrade Spares** | **P1–P5** | **`470 µF / 35 V` low-ESR** (`C1` upgrade for ESP32+LCD load), **`10 nF / 50 V`** ceramic (`C2` MAX31855 RF filter), `10 kΩ` / `2.2 kΩ` / `100 nF` spares | Stage 2 Alt Option C (`100 µF / 35 V`, `STM 1N5822`, `1.5k / 1.8k+1.8k+1.0k`) already passed at `5.10 V`; upgrading `C1` to `470 µF / 35 V` low-ESR gives full ripple headroom once ESP32 + LCD run. |
+
+---
+
 ## How these land
 
 - Selected parts + exact MPNs become rows in the generated BOM (`hardware/bom/`, P1.S1.T2) and get datasheets in `$WS_ROOT/ws-docs/` (`<part>_<document>.pdf`).
