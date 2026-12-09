@@ -1,14 +1,20 @@
 # project_plan.md — Reflow Oven Controller (`reflow_oven`)
 
-**Status:** accepted (2026-11-24) · **Date:** 2026-11-07 · **Inputs:** `base_tech_spec.md` §9, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md`, `project_understanding.md`, `testing_spec.md`, `git_workflow.md`
+**Status:** accepted (2026-11-24) · **Amended:** 2026-12-09 (Strategic Pivot — `NUCLEO-F767ZI` active dev board, Interactive Web UI over USB → ESP32 wireless bridge → Dedicated on-oven screen) · **Date:** 2026-11-07 · **Inputs:** `base_tech_spec.md` §9, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md`, `project_understanding.md`, `testing_spec.md`, `git_workflow.md`
 
-**Conventions.** Task IDs are `P<phase>.S<stage>.T<task>` (git commit prefixes use them). Each task is a few hours' work with one deliverable. Briefs are **self-contained** (an executor reads only its stage context + task brief — never the specs). Steps are a **floor, not a script**; the implementer fills the rest to industry standards. **Outputs** are the task's exclusive files-touched surface — touching anything else is an escalation. Every task closes through the four gates (build → unit → integration → user test; `testing_spec.md`). Cross-cutting every task: role-aware contract seams (actor fields present now, enforcement only in P6) · hardware gates wherever energy is involved · host-first simulation (GUI seen in the LVGL PC simulator before any panel) · one commit per task via the git sub-agent.
+> **2026-12-09 Strategic Pivot Note (Lead-Directed):**
+> - **Completed work preserved untouched:** Phase 0 (`phase-0`), Phase 1 S1.1 (design + desk review signed 2026-11-25), Phase 1 S1.2 Stages 1–3 breadboard verification (passed prior to STM32F746G-DISCO `U9` 3.3 V short), and Phase 2 software (`P2.S1.T1`, `P2.S2.T1–T2`, `P2.S3.T1–T2`) remain intact — nothing is re-run from Phase 0.
+> - **Immediate next stage (`S2.4`):** Add `NUCLEO-F767ZI` (`STM32F767ZIT6`, same `STM32F7` HAL family) alongside preserved `boards/stm32f746g_disco/` so breadboard Stages 3–4 (`P1.S2.T1`) and live sensing (`P2.S2.T3`) resume immediately without waiting for a display board.
+> - **Re-sequenced roadmap:** `P3` Control + framed `host_link` serial protocol → `P4` Interactive Web UI over USB (prove reflow concept early, no screen) → `P5` ESP32 wireless bridge (cut the USB cord to the Web UI/server) → `P6` Dedicated on-oven screen + SD storage + roles (once concept & wireless path are proven) → `P7` Integration & Release → `P8` Oven-Made PCB.
+> - **Safety & constraint invariants unchanged:** STM32 remains the **sole** real-time thermal control & safety authority (`F1–F5`, hardware `BC547B` pull-down, `K1` 250–300 °C cut-out, `F1` ceramic fuse). Neither the Web UI nor the ESP32 holds safety authority or drives the SSR. Physical abort (`B1` / `PC13`) + status LEDs (`LD1–LD3`) remain on the STM32. Zero Python in project scripts; Gate-1 budgets stay conservative (**≤ 800 KB flash / ≤ 240 KB RAM**) across both F767 and F746 targets.
 
-**Pinned cross-task decisions** (compulsory names — never invented by an executor): message/command names `project_understanding.md` §3.2 · per-system error enums §10 · config tables `k_<periph>_cfg` (`embedded_c_tech_spec.md` §4) · budgets §4 (flash ≤ 800 KB, RAM ≤ 240 KB, sampling 100 ms/20 ms, control 1 s/100 ms, touch ≤ 100 ms) · canonical commands `scripts/{build,test,flash,monitor,lint,format}.sh` · lib names `ws-error-embedded-c`, `ws-bus-embedded-c`, `ws-hal-stm32f7-embedded-c`.
+**Conventions.** Task IDs are `P<phase>.S<stage>.T<task>` (git commit prefixes use them). Each task is a few hours' work with one deliverable. Briefs are **self-contained** (an executor reads only its stage context + task brief — never the specs). Steps are a **floor, not a script**; the implementer fills the rest to industry standards. **Outputs** are the task's exclusive files-touched surface — touching anything else is an escalation. Every task closes through the four gates (build → unit → integration → user test; `testing_spec.md`). Cross-cutting every task: role-aware contract seams (actor fields present now, enforcement only in P6) · hardware gates wherever energy is involved · host-first simulation (host/Web UI mock first; LVGL PC simulator before any panel in P6) · one commit per task via the git sub-agent.
+
+**Pinned cross-task decisions** (compulsory names — never invented by an executor): message/command names `project_understanding.md` §3.2 · per-system error enums §10 · config tables `k_<periph>_cfg` (`embedded_c_tech_spec.md` §4) · budgets §4 (flash ≤ 800 KB, RAM ≤ 240 KB held across both `nucleo_f767zi` and `stm32f746g_disco`, sampling 100 ms/20 ms, control 1 s/100 ms, touch ≤ 100 ms in P6) · canonical commands `scripts/{build,test,flash,monitor,lint,format}.sh` · lib names `ws-error-embedded-c`, `ws-bus-embedded-c`, `ws-hal-stm32f7-embedded-c`.
 
 ---
 
-## Phase 0 — Foundations
+## Phase 0 — Foundations *(COMPLETE — `phase-0`, 2026-11-24)*
 
 **Gate:** hello-world firmware builds, flashes, and says hello over the console; base libs standalone-tested; CI green.
 
@@ -88,7 +94,7 @@
 
 **Gate:** breadboard prototype energised and verified per `hardware_tech_spec.md` §6; oven wiring H3-signed by the lead. **Rule:** nothing here is software; records live in `hardware/`.
 
-### S1.1 Design
+### S1.1 Design *(COMPLETE — desk review signed 2026-11-25)*
 
 **P1.S1.T1 — KiCad feasibility spike**
 - **Deliverable:** recorded answer — can an agent drive KiCad natively (CLI/IPC/its text formats) or via a wrapper? **No Python** (lead decision) — a wrapper, if needed, is C++ (and would bind `cpp23_tech_spec.md` if it graduates to a governed tool — delta confirmation then). Spike artifacts kept out of the governed tree (`tmp/`), decision + evidence in `hardware/notes/`.
@@ -108,10 +114,10 @@
 - **Outputs:** `hardware/schematics/control_side.*`, `hardware/wiring/breadboard_wiring.md`.
 - **Tests:** ERC clean; wiring doc is text-reviewable pin-to-pin.
 
-### S1.2 Build & verify
+### S1.2 Build & verify *(IN PROGRESS — Stages 1–3 passed on DISCO before `U9` 3.3 V short; Stage 3–4 resume on `NUCLEO-F767ZI` via `S2.4`)*
 
 **P1.S2.T1 — breadboard assembly + staged energising**
-- **Deliverable:** assembled breadboard (power + control side), unpowered checks passed, rails staged-energised with recorded voltages/currents.
+- **Deliverable:** assembled breadboard (power + control side), unpowered checks passed, rails staged-energised with recorded voltages/currents. *(Stages 1–2 Alt Option C buck + Stage 3 SSR driver `F1–F5` already verified in `hardware/safety/bench_bringup_workbook.md`; final Stage 3–4 MCU/MAX31855 verification & sign-off complete on `NUCLEO-F767ZI` in `P2.S4.T3`.)*
 - **Outputs:** `hardware/safety/verification_record_power.md`, wiring updates.
 - **Steps:** 1) assemble; 2) continuity/insulation/polarity checks; 3) staged power (current-limited, rails before loads); 4) record measured values.
 - **Tests:** verification record complete per `hardware_tech_spec.md` §6 steps 1–3.
@@ -126,11 +132,11 @@
 
 ---
 
-## Phase 2 — Sensing & Safety
+## Phase 2 — Sensing & Safety *(Software COMPLETE & approved; bench closeout via `S2.4`)*
 
-**Gate:** trustworthy temperature stream on the bench; every F1–F5 trip proven on host and spot-checked on target.
+**Gate:** trustworthy temperature stream on the bench; every F1–F5 trip proven on host and spot-checked on target (`NUCLEO-F767ZI`).
 
-### S2.1 SPI + sensor path
+### S2.1 SPI + sensor path *(Software COMPLETE — `P2.S2.T3` runs on `NUCLEO-F767ZI` in `P2.S4.T3`)*
 
 **P2.S1.T1 — HAL `spi.h`**
 - **Deliverable:** SPI in the HAL (config → init → interface), fake + tests, pinned.
@@ -156,7 +162,7 @@
 - **Outputs:** `hardware/notes/bringup_sensing.md`, on-target test additions.
 - **Depends:** P2.S2.T2, P1.S2.T1.
 
-### S2.2 Safety
+### S2.2 Safety *(COMPLETE — host & target build green)*
 
 **P2.S3.T1 — `safety_monitor` system**
 - **Deliverable:** independent watchdog system: thresholds (config), runaway slope, staleness, trip + clear/reset semantics; F1–F5 host matrix green.
@@ -166,15 +172,38 @@
 - **Learn:** a safety system that shares state with the thing it protects is not a safety system.
 
 **P2.S3.T2 — fault seam**
-- **Deliverable:** `FaultRaised`/`FaultCleared` events + clear/reset command seam wired (banner arrives in P5); on-target trip spot-check (open the thermocouple → output path held off).
+- **Deliverable:** `FaultRaised`/`FaultCleared` events + clear/reset command seam wired (Web UI banner arrives in P4; on-oven banner in P6); on-target trip spot-check (open the thermocouple → output path held off).
 - **Outputs:** `src/systems/safety_monitor/**`, `src/include/` shared types.
 - **Depends:** P2.S3.T1.
 
+### S2.4 `NUCLEO-F767ZI` Board Pivot & Bench Resume *(IMMEDIATE NEXT STAGE)*
+
+**Goal:** Unblock live bench bring-up on the lead's on-hand `NUCLEO-F767ZI` (same `STM32F7` HAL family) without redoing completed phases and while keeping `boards/stm32f746g_disco/` intact for Phase 6.
+
+**P2.S4.T1 — `NUCLEO-F767ZI` docs, verified pin map & HAL `v0.3.0` (`USART3` + configurable F7 device)**
+- **Deliverable:** NUCLEO-F767ZI reference docs (`UM1974`, `DS11532`, `RM0410`, `ES0334`) present in `$WS_ROOT/ws-docs/`; verified `hardware/wiring/pin_map_nucleo_f767zi.md` (SSR drive on a verified Hi-Z-at-reset GPIO, `SPI1` `PA5`/`PA6` + `CS` `PD14` for MAX31855 since LQFP144 has no Port I and `PB14` is red LED `LD3`, `USART3` `PD8`/`PD9` ST-Link VCP, `B1`/`PC13` physical abort, `LD1–LD3`, `JP3`/`E5V`, plus reserved secondary `USART6` `PG14`/`PG9` for Phase 5 ESP32); `ws-hal-stm32f7-embedded-c` bumped to **`v0.3.0`** adding `WS_RCC_PERIPH_USART3` / `WS_UART_3` (APB1) and CMake `WS_HAL_STM32F7_DEVICE` (`STM32F746xx` default / `STM32F767xx`) — `SPI1`, `USART6`, and `8 MHz` HSE bypass PLL are already supported in `v0.2.0` — tagged and pinned in `deps.json`.
+- **Outputs:** `$WS_ROOT/ws-docs/` (Nucleo docs), `hardware/wiring/pin_map_nucleo_f767zi.md`, `ws-hal-stm32f7-embedded-c` `v0.3.0`, `deps.json` pin.
+- **Steps:** 1) collect Nucleo/F767 docs into `$WS_ROOT/ws-docs/`; 2) verify every Nucleo pin against `UM1974` + `DS11532` (confirm SSR pin has no reset pull-up/debug conflict); 3) add `WS_UART_3` + `WS_HAL_STM32F7_DEVICE` + fake/tests in `ws-hal-stm32f7-embedded-c` (`v0.3.0`); 4) pin in `deps.json`.
+- **Tests:** standalone HAL host tests green (incl. `WS_UART_3` & `8 MHz` HSE → 216 MHz PLL); cross-build clean for both `STM32F746xx` and `STM32F767xx`.
+- **Depends:** P2.S1.T1.
+
+**P2.S4.T2 — `boards/nucleo_f767zi/` target + board-configured MAX31855 pins**
+- **Deliverable:** `boards/nucleo_f767zi/` (`board_init.c`, `board_pins.h`, `stm32f767xx_flash.ld`) alongside untouched `boards/stm32f746g_disco/`; `src/drivers/max31855/max31855.c` refactored to read SPI instance/pins from board config (removing hardcoded DISCO `PI1`/`PB14`/`PA8`); `ws_board` hooks for physical abort button (`B1`/`PC13`) and status LEDs (`LD1`/`LD2`/`LD3`); multi-board `CMakeLists.txt` / `CMakePresets.json` / `scripts/{build,flash}.sh` / CI + verified ST-Link/V2-1 udev PID `0483:374b`.
+- **Outputs:** `boards/nucleo_f767zi/**`, `boards/stm32f746g_disco/board_pins.h`, `src/drivers/max31855/**`, `include/system/ws_board.h`, `CMakeLists.txt`, `CMakePresets.json`, `scripts/{build,flash}.sh`, `.github/workflows/ci.yml`.
+- **Tests:** host tests (5/5 Unity suites) green; `target-debug`/`target-release` build clean for **both** `nucleo_f767zi` and `stm32f746g_disco` within ≤ 800 KB flash / ≤ 240 KB RAM; lint/format clean; Nucleo flashes and prints `reflow_oven: hello world` over ST-Link VCP (`USART3`).
+- **Depends:** P2.S4.T1.
+
+**P2.S4.T3 — Nucleo Stage 3–4 breadboard wiring, `P1.S2.T1` sign-off & `P2.S2.T3` live sensing**
+- **Deliverable:** `hardware/wiring/breadboard_wiring_nucleo_f767zi.md` + Stage 3–4 Nucleo addendum in `hardware/safety/bench_bringup_workbook.md` (reusing already-passed Stage 1–2 Alt Option C 5.10 V buck and BC547B SSR driver); lead completes Stage 3–4 on `NUCLEO-F767ZI`, signs **`P1.S2.T1`**, runs **`P2.S2.T3`** (`B1–B6`: room temp, warm pinch, open-TC trip holds SSR OFF, reconnect latch invariant), and cuts **`phase-2`** tag.
+- **Outputs:** `hardware/wiring/breadboard_wiring_nucleo_f767zi.md`, `hardware/safety/bench_bringup_workbook.md`, `hardware/notes/bringup_sensing.md`, `phase-2` tag.
+- **Tests:** `P1.S2.T1` verified & signed on Nucleo; `P2.S2.T3` `B1–B5` PASS on target (`ssr=OFF` on open TC).
+- **Depends:** P2.S4.T2.
+
 ---
 
-## Phase 3 — Control
+## Phase 3 — Control & Framed Serial Protocol (`oven_control` + `host_link`)
 
-**Gate:** dummy load ramps along a test profile within tolerance; abort and interlocks verified.
+**Gate:** dummy load ramps along a test profile on `NUCLEO-F767ZI` within tolerance; physical `B1` abort, serial `AbortRun`, and `F1–F5` interlocks verified; framed `host_link` protocol verified end-to-end over USB VCP.
 
 ### S3.1 Output
 
@@ -187,156 +216,191 @@
 
 ### S3.2 Control system
 
-**P3.S2.T1 — profile engine**
-- **Deliverable:** segment/phase tracking, end-of-profile, `PhaseChanged`/`RunStarted`/`RunCompleted`/`RunAborted` events, `StartRun`/`AbortRun` commands (actor fields present).
+**P3.S2.T1 — profile engine & built-in/RAM profiles**
+- **Deliverable:** segment/phase tracking, end-of-profile, built-in flash starter templates (e.g., SAC305 lead-free + Sn63/Pb37 leaded) + editable active RAM profile slot (persisted SD store joins in P6), `PhaseChanged`/`RunStarted`/`RunCompleted`/`RunAborted` events, `StartRun`/`AbortRun`/`SelectProfile`/`SaveProfile` commands (actor fields present).
 - **Outputs:** `src/systems/oven_control/profile_engine.*`, tests.
-- **Tests:** segment transitions, end-of-profile, invalid profile rejection (with `PROFILE_INVALID`).
+- **Tests:** segment transitions, end-of-profile, invalid profile rejection (`PROFILE_INVALID`), RAM profile update round-trip.
 - **Depends:** P0.S3.T2.
 
-**P3.S2.T2 — PID + window scheduler + override**
-- **Deliverable:** PID at 1 Hz on a simulated first-order plant (convergence), window scheduler, `OverrideSetpoint` (session-scoped, never persisted).
+**P3.S2.T2 — PID + window scheduler + override + Tier-2 settings**
+- **Deliverable:** PID at 1 Hz on a simulated first-order plant (convergence, anti-windup), 2 s window scheduler, `OverrideSetpoint` (session-scoped, never persisted), `UpdateSettings` (Tier-2 whitelist: PID gains, TC offset, window length, safety thresholds), physical `B1` (`PC13`) abort wired to `AbortRun`.
 - **Outputs:** `src/systems/oven_control/pid.*`, `scheduler.*`, tests.
-- **Tests:** simulated plant tracks ramp/soak within tolerance; override expires with session; F5 (stall → output off).
+- **Tests:** simulated plant tracks ramp/soak within tolerance; override expires with session; `F5` (stall → output off).
 - **Depends:** P3.S2.T1, P3.S1.T1.
 - **Learn:** PID tuning on a thermal plant — why the integral term hates windup.
 
-### S3.3 Integration
+### S3.3 Framed Host Link Protocol (`host_link`)
 
-**P3.S3.T1 — dummy-load integration**
-- **Deliverable:** lamp/resistive load ramps along a test profile on target; abort within one window; safety interlock holds output off on any fault.
-- **Outputs:** on-target tests, `hardware/notes/bringup_control.md`.
-- **Tests:** measured windows (scope/logic analyzer); abort; fault interlock.
+**P3.S3.T1 — `host_link` framed serial telemetry & command system**
+- **Deliverable:** `host_link` system (`16 × 64 B` `DropOldest` queue, priority 1) owning explicit fixed-width/framed wire encode/decode (per `embedded_c_tech_spec.md` §9, CRC16, versioned schema) over non-blocking UART RX/TX. Publishes telemetry frames (1–10 Hz: temp, CJC, target, phase, duty %, run state, fault bitmask, link health) and translates inbound host commands (`StartRun`, `AbortRun`, `OverrideSetpoint`, `SelectProfile`, `SaveProfile`, `ClearFault`, `ResetFault`, `UpdateSettings`, `GetStatus`) strictly into bus commands — **zero direct SSR access and zero safety authority**. Stalled/disconnected host never blocks control or safety.
+- **Outputs:** `src/systems/host_link/**`, `docs/protocol_host_link.md`, tests (codec fuzz/CRC/malformed/stall + `reflow_sim` round-trip).
+- **Tests:** CRC mismatch & malformed frames rejected cleanly (`FRAME_MALFORMED`, `CRC_MISMATCH`); TX stall drops oldest telemetry without stalling PID/safety; every command routes through bus with actor fields intact.
 - **Depends:** P3.S2.T2, P2.S3.T2.
+- **Learn:** design the wire contract once — Phase 4 uses it over USB, Phase 5 carries the exact same frames wirelessly over ESP32 UART.
+
+### S3.4 On-Target Dummy-Load Integration
+
+**P3.S4.T1 — dummy-load integration on `NUCLEO-F767ZI`**
+- **Deliverable:** lamp/resistive dummy load ramps along a test profile on `NUCLEO-F767ZI` driven via `host_link` over USB VCP; abort via both physical `B1` button and serial `AbortRun` within one 2 s window; safety interlock holds SSR OFF on any `F1–F5` fault.
+- **Outputs:** on-target tests, `hardware/notes/bringup_control.md`.
+- **Tests:** measured 2 s windows; physical `B1` + serial abort; open-TC interlock; Gate-4 row #2.
+- **Depends:** P3.S3.T1, P2.S4.T3.
 
 ---
 
-## Phase 4 — Storage, Profiles, Logs
+## Phase 4 — Interactive Web UI over USB (No Dedicated Screen)
 
-**Gate:** runs persist and survive the abuse matrix (F6–F8, F10, F12–F14).
+**Gate:** lead monitors and controls full dummy-load (and, once `P1.S2.T2` H3 is signed, supervised oven) reflow runs from the browser Web UI over USB; mid-run USB unplug leaves STM32 safety & physical `B1` abort intact.
 
-### S4.1 Storage
+**Planning delta at Phase 4 entry:** bind `web_ui_tech_spec.md` + `typescript_tech_spec.md` (+ `system_architecture_spec.md` if the lead chooses a local bridge server over pure browser Web Serial API); zero Python in repo tooling; `localhost` default access (`embedded_system_spec.md` §15.1).
 
-**P4.S1.T1 — SDMMC + FatFS + `storage` system**
-- **Deliverable:** HAL `sdmmc.h`, FatFS glue, `storage` system (mount, presence, degradation); F6/F7 host behavior.
-- **Outputs:** HAL `sdmmc/`, `src/systems/storage/**`, FatFS pin in `deps.json`, tests.
-- **Tests:** mount/unmount, card-absent fail-loud, removal-mid-run degradation (F6), full (F7).
+### S4.1 Web UI Scaffold & Transport Seam
+
+**P4.S1.T1 — spec delta, Web UI scaffold & pluggable `Transport`**
+- **Deliverable:** `web/` app (`TypeScript + Vite + Tailwind`, strict linting/tests, canonical `scripts/web_{build,test}.sh` wrappers); TypeScript `host_link` frame codec matching `docs/protocol_host_link.md`; pluggable `Transport` interface with `MockTransport` (for deterministic CI/host testing without hardware) and USB transport (`WebSerialTransport` in browser or local TS/C++ bridge per lead decision #1).
+- **Outputs:** `web/**`, `scripts/web_*.sh`, `docs/spec_selection.md` (delta), `.github/workflows/ci.yml` (web gate).
+- **Tests:** codec unit tests against golden byte vectors shared with C tests; mock-transport end-to-end UI tests pass in CI.
+- **Depends:** P3.S3.T1.
+
+### S4.2 Interactive Reflow Views
+
+**P4.S2.T1 — Live Run Dashboard & Safety Controls**
+- **Deliverable:** live target-vs-measured temperature plot (coalesced 10 Hz), current phase banner, live SSR duty %, prominent Start / Abort controls, session-scoped Setpoint Override (visibly marked), global Fault Banner (Clear / Reset / jump to Error Log), and connection/link-health indicator.
+- **Outputs:** `web/src/views/RunDashboard.*`, `web/src/components/FaultBanner.*`, tests.
+- **Tests:** simulated full-profile run + injected `F1–F5` faults verify banner visibility, override marking, and abort responsiveness.
+- **Depends:** P4.S1.T1.
+
+**P4.S2.T2 — Profile Editor, Settings & Browser Run Logs / CSV Export**
+- **Deliverable:** profile selector & segment editor (live curve preview, segment add/edit/delete/reorder, validation, push to STM32 via `SaveProfile`), Tier-2 Settings panel (PID gains, TC offset, window length, safety thresholds), and client-side run history replay + CSV export (on-device SD logging joins in Phase 6).
+- **Outputs:** `web/src/views/{Profiles,Settings,Logs}.*`, tests.
+- **Tests:** segment validation, push/read-back round-trip against mock transport, CSV export integrity.
+- **Depends:** P4.S2.T1.
+
+### S4.3 Live USB Bench Verification
+
+**P4.S3.T1 — end-to-end USB Web UI verification on `NUCLEO-F767ZI`**
+- **Deliverable:** full dummy-load profile controlled and plotted live in the Web UI over USB; mid-run USB unplug drill proving STM32 continues/shuts down per ratified link-loss policy with `safety_monitor` + physical `B1` abort authoritative; optional first supervised oven run once `P1.S2.T2` H3 is signed.
+- **Outputs:** `hardware/notes/bringup_webui_usb.md`, `docs/test_guide.md` Web UI section.
+- **Tests:** live curve tracking, setpoint override, fault banner clear/reset, USB unplug safety drill.
+- **Depends:** P4.S2.T2, P3.S4.T1.
+
+---
+
+## Phase 5 — ESP32 Wireless Bridge (Cut the USB Cord — Before Dedicated Screen)
+
+**Gate:** oven controller runs untethered from the PC; Web UI connects wirelessly via ESP32 Wi-Fi bridge using the identical `host_link` protocol; Wi-Fi drop or ESP32 power loss never compromises STM32 thermal safety; unauthorized LAN clients rejected.
+
+### S5.1 Hardware & Secondary UART Binding
+
+**P5.S1.T1 — ESP32 module selection, dedicated 3.3 V power rail & wiring**
+- **Deliverable:** exact ESP32 module MPN + datasheet added to `$WS_ROOT/ws-docs/` & component catalog; dedicated 3.3 V regulator tapped from the 5 V LM2596 buck rail sized for 350–500 mA Wi-Fi TX bursts (never tap Nucleo's on-board 3.3 V LDO); wiring to Nucleo secondary UART (`USART6` `PG14`/`PG9`, keeping `USART3` ST-Link VCP free for debug console); H1 unpowered & powered rail check.
+- **Outputs:** `hardware/wiring/esp32_bridge_wiring.md`, `hardware/safety/verification_record_esp32.md`, `hardware/bom/` update.
+- **Tests:** 3.3 V rail holds within spec during Wi-Fi TX bursts without drooping Nucleo 5 V or MAX31855 3.3 V rails.
+- **Depends:** P2.S4.T3.
+
+**P5.S1.T2 — STM32 `host_link` secondary-UART binding**
+- **Deliverable:** `host_link` bound to `USART6` (ESP32) with clean non-blocking RX ring and explicit active-link / single-controller arbitration between USB VCP and ESP32 UART; `LINK_LOST` heartbeat timeout event (`LD3` alert).
+- **Outputs:** `src/systems/host_link/**`, `boards/nucleo_f767zi/**`, tests.
+- **Tests:** host fake-UART tests verify frame forwarding on `USART6`, link-loss detection, and zero impact on control/safety loop timing.
+- **Depends:** P3.S3.T1, P5.S1.T1.
+
+### S5.2 ESP32 Bridge Firmware & Wireless Web UI Transport
+
+**P5.S2.T1 — ESP32 UART ↔ Wi-Fi bridge firmware (zero safety authority)**
+- **Deliverable:** minimal ESP32 bridge firmware (toolchain ratified per Open Decision #3) relaying verbatim `host_link` frames between STM32 UART and WebSocket/TCP over Wi-Fi, with explicit LAN authentication (shared token / PIN per `embedded_system_spec.md` §15.1 — never unauthenticated LAN heater control) and link heartbeat.
+- **Outputs:** `esp32_bridge/**`, `docs/esp32_bridge.md`, tests.
+- **Tests:** frame pass-through integrity, unauthenticated client rejection, reconnect recovery after AP drop.
+- **Depends:** P5.S1.T1, P3.S3.T1.
+
+**P5.S2.T2 — Web UI `WebSocketTransport` & wireless reconnect UX**
+- **Deliverable:** `WebSocketTransport` plugged into Phase 4's `Transport` interface with host address / auth token entry, live RSSI/link badge, and graceful auto-reconnect without disturbing an active reflow run.
+- **Outputs:** `web/src/transport/WebSocketTransport.ts`, `web/src/components/ConnectionBar.*`, tests.
+- **Tests:** mock WebSocket tests for auth failure, mid-run drop + reconnect state resync, and parity with USB transport.
+- **Depends:** P4.S2.T2, P5.S2.T1.
+
+### S5.3 Live Wireless Verification
+
+**P5.S3.T1 — untethered wireless bench & oven verification**
+- **Deliverable:** full dummy-load (and H3-signed oven) run controlled wirelessly from the Web UI with USB unplugged; mid-run Wi-Fi AP drop & ESP32 power-pull safety drills; unauthenticated control rejection verified.
+- **Outputs:** `hardware/notes/bringup_wireless.md`, Gate-4 wireless rows.
+- **Tests:** wireless ramp/soak/abort, Wi-Fi loss drill, ESP32 power-pull drill, auth rejection.
+- **Depends:** P5.S1.T2, P5.S2.T2, P4.S3.T1.
+
+---
+
+## Phase 6 — Dedicated On-Oven Screen, On-Device Storage & Roles *(After Concept & Wireless Proven)*
+
+**Gate:** standalone on-oven touchscreen usable without a PC per `project_understanding.md` §12; SD runs/profiles survive F6–F8, F10, F12–F14; Guest/Operator/Admin roles enforced uniformly across both touchscreen and Web UI (`F9`, `F11`).
+
+### S6.1 On-Device Storage (`storage`, `profile_store`, `run_logger`)
+
+**P6.S1.T1 — SDMMC (or SPI SD) + FatFS + `storage` system**
+- **Deliverable:** HAL `sdmmc.h` (or SPI SD adapter for chosen display board), FatFS pin in `deps.json`, `storage` system (mount, card presence, `F6` mid-run removal degradation, `F7` full); on-target card bring-up.
+- **Outputs:** HAL `sdmmc/`, `src/systems/storage/**`, `deps.json`, `hardware/notes/bringup_storage.md`, tests.
 - **Depends:** P0.S4.T1.
 
-**P4.S1.T2 — on-target SD bring-up**
-- **Deliverable:** real card mounts on target; file write/read verified.
-- **Outputs:** on-target tests, `hardware/notes/bringup_storage.md`.
-- **Depends:** P4.S1.T1.
+**P6.S1.T2 — `profile_store` + signed-off pre-run checks**
+- **Deliverable:** persistent SD profile CRUD + starter templates + corrupt rejection (`F8`); signed-off pre-run gate (`project_understanding.md` §12: mount + write/read-back integrity + expected log size vs free space → `STORAGE_LOW` / `LOG_CHECK_FAILED` refusals, `F12–F14`).
+- **Outputs:** `src/systems/profile_store/**`, `src/systems/oven_control/pre_run.*`, tests.
+- **Depends:** P6.S1.T1, P3.S2.T1.
 
-### S4.2 Profiles + pre-run checks
-
-**P4.S2.T1 — `profile_store`**
-- **Deliverable:** CRUD + segment validation + starter templates + corrupt rejection (F8); actor fields enforced at the command seam (enforcement values in P6).
-- **Outputs:** `src/systems/profile_store/**`, tests.
-- **Tests:** round-trip, validation, F8, template preservation.
-- **Depends:** P4.S1.T1.
-
-**P4.S2.T2 — pre-run checks**
-- **Deliverable:** the signed-off pre-run gate (`project_understanding.md` §12): integrity write/read-back, expected-log-size computation from profile duration, `STORAGE_LOW`/`LOG_CHECK_FAILED` refusals; low-space warning re-fires per run (F12–F14).
-- **Outputs:** `src/systems/storage/**`, `src/systems/oven_control/pre_run.*`, tests.
-- **Tests:** F12–F14 exact; refusal never half-starts a run.
-- **Depends:** P4.S2.T1, P3.S2.T1.
-
-### S4.3 Run logs
-
-**P4.S3.T1 — `run_logger`**
-- **Deliverable:** 1 Hz telemetry per-run files + index + summary on completion + interrupted-write recovery (F10) + delete command seam.
+**P6.S1.T3 — `run_logger`**
+- **Deliverable:** 1 Hz telemetry per-run SD files + index + run summary + interrupted-write recovery (`F10`) + delete command seam.
 - **Outputs:** `src/systems/run_logger/**`, tests.
-- **Tests:** file integrity, index recovery, F10 incomplete-marking, summary correctness.
-- **Depends:** P4.S1.T1.
-
----
-
-## Phase 5 — GUI
-
-**Gate:** every screen usable on the device per `project_understanding.md` §12, built and seen in the PC simulator first.
-
-### S5.1 Simulator
-
-**P5.S1.T1 — LVGL PC simulator + sim harness**
-- **Deliverable:** host simulator project running the shipping UI code; harness channels (log stream, frame capture, input injection, steerable time).
-- **Outputs:** `src/systems/gui/**` (sim-capable), `sim/` harness, scripts entry.
-- **Tests:** headless run emits frames + accepts injected taps.
-- **Depends:** P0.S3.T2.
-
-### S5.2 Screens
-
-**P5.S2.T1 — screens skeleton + navigation**
-- **Deliverable:** all screens (Home, Run, Profiles, Editor, Logs, Error Log, Settings, Sign-in) navigable; role-gating seams stubbed; command plumbing (every mutation a bus command).
-- **Outputs:** `src/systems/gui/screens/**`, tests (sim).
-- **P5.S2.T2 — Run screen:** live target-vs-measured graph (10 Hz coalescing), phase banner, duty %, override control, abort.
-- **P5.S2.T3 — Profiles + Editor:** list/select; segment add/edit/delete/reorder → `SaveProfile`/`DeleteProfile` commands.
-- **P5.S2.T4 — Logs + Error Log + fault banner:** run list, graph replay, summary; global banner (clear/reset/jump) per §12.
-- **P5.S2.T5 — Settings:** Tier-2 whitelist editors (PID, calibration, thresholds, low-space limit, display).
-- **Tests (each):** sim-based contract tests per screen incl. banner behavior (F-seam visibility).
-- **Depends:** P5.S1.T1; screens also need the P4 commands and P2/P3 events (seams exist from their phases).
-
-### S5.3 On-device port
-
-**P5.S3.T1 — HAL display + touch:** `ltdc.h`, `dma2d.h`, touch `i2c` path + fakes; framebuffers in SDRAM.
-- **Outputs:** HAL `ltdc/`, `dma2d/`, `touch/`, tests.
-- **P5.S3.T2 — port + on-device pass:** LVGL flush on target, touch input, the §12 contract checklist on the panel.
-- **Outputs:** `src/systems/gui/**` (target paths), on-target tests, `hardware/notes/bringup_display.md`.
-- **Learn:** DMA2D/LTDC — why the CPU never pushes individual pixels.
-- **Depends:** P5.S2.* , P0.S4.T1.
-
----
-
-## Phase 6 — Roles & Permissions (the wiring phase)
-
-**Gate:** the full permission matrix enforced at the command layer; guest/operator/admin verified on device (F9).
-
-**P6.S1.T1 — `access_control` system:** accounts (on SD), PIN sign-in, sessions, role resolution, wrong-PIN rate limit (F11).
-- **Outputs:** `src/systems/access_control/**`, tests.
-- **Tests:** matrix table (`project_understanding.md` §3.4) as unit cases; F11.
-- **Depends:** P4.S1.T1.
-
-**P6.S2.T1 — enforcement pass:** actor/permission checks in **every** command handler; GUI gating mirrors (hidden = and rejected); `PERMISSION_DENIED` audit logging.
-- **Outputs:** all `src/systems/**` command handlers, tests.
-- **Tests:** F9 across every command; no command reachable without an actor.
 - **Depends:** P6.S1.T1.
 
-**P6.S2.T2 — sign-in UX + account management:** PIN pad, role indicators, admin account management screen.
-- **Outputs:** `src/systems/gui/screens/signin.*`, `accounts.*`, tests.
-- **Depends:** P6.S2.T1.
+### S6.2 Dedicated On-Oven Touchscreen (`gui` — LVGL)
+
+**P6.S2.T1 — display hardware ratification & LVGL PC simulator**
+- **Deliverable:** lead ratifies dedicated display board (replacement `STM32F746G-DISCO` reusing preserved `boards/stm32f746g_disco/` + LTDC 480×272 + SDRAM + microSD, vs dedicated SPI/RGB panel on `NUCLEO-F767ZI`); LVGL host PC simulator + sim harness (log stream, frame capture, input injection, steerable time).
+- **Outputs:** `src/systems/gui/**`, `sim/` harness, scripts entry, `deps.json` (LVGL pin).
+- **Depends:** P0.S3.T2.
+
+**P6.S2.T2 — LVGL screens & global fault banner (PC simulator verified)**
+- **Deliverable:** all §12 screens (Home, Run with 10 Hz coalesced graph, Profiles, Profile Editor, Logs + replay, Error Log, Settings, Sign-in) + global fault banner; every mutation routed through bus commands; sim contract tests green.
+- **Outputs:** `src/systems/gui/screens/**`, sim tests.
+- **Depends:** P6.S2.T1, P6.S1.T2, P6.S1.T3.
+
+**P6.S2.T3 — HAL display + touch & on-device panel bring-up**
+- **Deliverable:** HAL `ltdc.h`/`dma2d.h`/touch `i2c` (for DISCO) or chosen panel HAL + fakes; LVGL flush & touch input verified against the §12 contract checklist on the physical panel.
+- **Outputs:** HAL display/touch drivers, `src/systems/gui/**` target paths, `hardware/notes/bringup_display.md`.
+- **Depends:** P6.S2.T2.
+
+### S6.3 Roles & Permissions (`access_control` — Unified Across Screen & Web UI)
+
+**P6.S3.T1 — `access_control` system**
+- **Deliverable:** accounts (on SD), PIN sign-in, sessions, role resolution (Guest/Operator/Admin), wrong-PIN rate limit (`F11`).
+- **Outputs:** `src/systems/access_control/**`, tests (full §3.4 permission matrix + `F11`).
+- **Depends:** P6.S1.T1.
+
+**P6.S3.T2 — command-layer enforcement pass & Sign-in UX**
+- **Deliverable:** actor/permission enforcement wired in **every** owning system command handler + `host_link` (`F9` unified across both on-oven touchscreen and Web UI/ESP32); `PERMISSION_DENIED` audit logging; PIN pad + account management screens in both LVGL and Web UI.
+- **Outputs:** `src/systems/**` command handlers, `src/systems/gui/screens/{signin,accounts}.*`, `web/src/views/Auth.*`, tests.
+- **Depends:** P6.S3.T1, P6.S2.T2, P5.S2.T2.
 
 ---
 
-## Phase 7 — Integration & Release
+## Phase 7 — Integration, Thermal Verification & Release
 
-**Gate:** the accumulating gate-4 checklist (`testing_spec.md` §7) signed by the lead; a real board reflowed.
+**Gate:** the accumulating gate-4 checklist (`testing_spec.md` §7) signed by the lead (incl. Web UI, wireless, and dedicated screen rows); a real PCB reflowed in the oven.
 
-**P7.S1.T1 — soak:** accelerated host full-system soak + overnight dummy-load run (queue/backlog/memory flat; F-sweep rerun).
+**P7.S1.T1 — soak:** accelerated host full-system soak + overnight dummy-load soak (queue/backlog/memory flat; full `F1–F14` + link-loss sweep).
 - **Outputs:** `docs/test_guide.md` soak section, soak records.
-**P7.S2.T1 — gate-4 rows 1–7 + test guide:** complete `docs/test_guide.md` (how to run / what to expect / how to break it per test) and run rows 1–7 with the lead.
-- **Outputs:** `docs/test_guide.md`, `docs/testing_spec.md` checklist status, user-facing usage doc (`docs/` user doc per base §1 — how to use the oven).
-**P7.S3.T1 — oven runs:** full reflow profile with a test board (lead present, H3 gates passed) — gate-4 row 8; as-built record; `phase-7` tag; worklog closed.
-- **Outputs:** `hardware/notes/as_built.md`, run logs, tag.
-- **Depends:** all of P0–P6.
+
+**P7.S2.T1 — gate-4 checklist + user & test guides:** complete `docs/test_guide.md` (how to run / what to expect / how to break it per test), user-facing usage guide (`docs/` per base §1), and run all non-oven Gate-4 rows with the lead.
+- **Outputs:** `docs/test_guide.md`, `docs/testing_spec.md` checklist status, user-facing usage doc.
+
+**P7.S3.T1 — oven runs & release:** full reflow profile with a real test board (lead present, H3 gates passed), `hardware/notes/as_built.md`, run logs, `phase-7` tag, worklog closed.
+- **Outputs:** `hardware/notes/as_built.md`, run logs, `phase-7` tag.
+- **Depends:** all of P0–P6 and `P1.S2.T2`.
 
 ---
 
-## Phase 8 — Remote Access (post-v1; planned here, detailed at its start)
-
-**Gate:** the lead can view and control runs from localhost on the LAN.
-
-**Planning delta at its start (a fresh round):** the spec set gains `web_ui_tech_spec.md` + `typescript_tech_spec.md` (+ `system_architecture_spec.md` if a host service joins); transport decision (ESP32 module vs the board's **on-board Ethernet + RJ45** vs USB bridge) with the §13.2-style override record; security/access level declared (`embedded_system_spec.md` §15.1 — localhost default, tunnel normal, authenticated only on record). Briefs are deliberately coarse until that round runs:
-
-- **P8.S1.T1** transport/bridge (device-side `host_link` system; wire-ready payloads per `embedded_system_spec.md` §5 serialization-by-shape).- **P8.S2.T1** host side (bridge/service per the accepted host stack).
-- **P8.S3.T1** remote UI (live view + control, role-aware).
-- **P8.S4.T1** security pass + gate-4 remote rows.
-
----
-
-## Phase 9 — PCB (oven-made)
+## Phase 8 — PCB (oven-made) *(formerly Phase 9)*
 
 **Gate:** PCB assembled and swapped in; the gate-4 checklist re-run on it.
 
-- **P9.S1.T1** schematic from the as-built breadboard (including any transport hardware P8 revealed — the reason this phase follows P8).
-- **P9.S2.T1** layout + DRC + fab order (`hardware_tech_spec.md` gates apply).
-- **P9.S3.T1** assembly + swap + gate-4 re-run + as-built update.
+- **P8.S1.T1** schematic from the as-built breadboard (power chain + TVS/polyfuse from `HZ-06`, SSR driver, MAX31855, ESP32 wireless bridge header + 3.3 V reg, controller/display headers).
+- **P8.S2.T1** layout + DRC + fab order (`hardware_tech_spec.md` gates apply).
+- **P8.S3.T1** assembly (reflowed in the oven itself) + swap + gate-4 re-run + as-built update.
 - **Learn:** the oven builds its own upgrade.

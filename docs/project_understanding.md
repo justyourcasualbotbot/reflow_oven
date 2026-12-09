@@ -1,10 +1,15 @@
 # project_understanding.md — Reflow Oven Controller
 
-**Status:** accepted (2026-11-24) · **Date:** 2026-11-07 · **Spec set:** `base_tech_spec.md`, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md` (see `spec_selection.md`)
+**Status:** accepted (2026-11-24) · **Amended:** 2026-12-09 (Strategic Pivot — `NUCLEO-F767ZI` active dev board, Interactive Web UI over USB → ESP32 wireless bridge → Dedicated on-oven screen) · **Date:** 2026-11-07 · **Spec set:** `base_tech_spec.md`, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md` (see `spec_selection.md`; `web_ui_tech_spec.md` + `typescript_tech_spec.md` join at Phase 4 entry)
 
 ## 1. Project Idea & Scope
 
-A reflow-soldering oven controller built from a desktop oven (NZ, 240 V mains). Firmware on an **STM32F746G-DISCO** reads a K-type thermocouple through a **MAX31855** amplifier, drives a **Crydom D2410PG SSR** (via **BC547B**) switching the oven's heating elements, and executes closed-loop reflow profiles (PID + time-proportional output). Power chain: mains → **PMT-12V35W2BA** (12 V 35 W) → **LM2596TV-ADJG** buck (5 V) → board rails. This is the lead's first embedded project and a learning experience; deliberate extra complexity is acceptable when the lead asks for it.
+A reflow-soldering oven controller built from a desktop oven (NZ, 240 V mains). Firmware on an **STM32F7** board (**`NUCLEO-F767ZI`** active headless development target from 2026-12-09 after the initial `STM32F746G-DISCO` unit developed a 3.3 V rail short at `U9`; **`boards/stm32f746g_disco/` preserved intact** for the dedicated-screen phase) reads a K-type thermocouple through a **MAX31855** amplifier, drives a **Crydom D2410PG SSR** (via **BC547B**) switching the oven's heating elements, and executes closed-loop reflow profiles (PID + time-proportional output). Power chain: mains → **PMT-12V35W2BA** (12 V 35 W) → **LM2596TV-ADJG** buck (5 V) → board rails. This is the lead's first embedded project and a learning experience; deliberate extra complexity is acceptable when the lead asks for it.
+
+**Staged UI & connectivity delivery (2026-12-09 amendment):**
+1. **Interactive Web UI over USB first (Phase 4):** prove the reflow oven concept early with zero screen hardware — live target-vs-measured curve plotting, profile editing, Start/Abort, setpoint override, fault banner, and browser CSV export over framed serial (`host_link`).
+2. **ESP32 wireless bridge second (Phase 5):** replace the tethered USB cable with a Wi-Fi UART bridge carrying the exact same `host_link` frames wirelessly to the Web UI / server (authenticated LAN; zero safety authority on ESP32 or Web UI).
+3. **Dedicated on-oven screen + SD storage + roles third (Phase 6):** once the oven, Web UI, and wireless path are proven, add the standalone local LVGL touchscreen (replacement `STM32F746G-DISCO` or dedicated display), on-device SD profile/run storage, and unified Guest/Operator/Admin enforcement.
 
 **v1 features (on-device touch GUI, LVGL):**
 
@@ -14,7 +19,7 @@ A reflow-soldering oven controller built from a desktop oven (NZ, 240 V mains). 
 - **Settings:** PID gains, thermocouple calibration offset, safety thresholds, display options, account management.
 - **Roles & permissions (cross-cutting, wired late):** sign-in accounts (PIN). **Guest** = view only. **Operator** = Guest + run/abort a profile + temporary setpoint override (never persisted to the profile). **Admin** = full control incl. profile segment CRUD, log deletion, settings, account management. Role awareness is built into every phase's contracts and data shapes but **not wired into enforcement until the final stages** (lead's explicit instruction).
 
-**Out of scope for v1:** remote access / network connectivity (post-v1 feature; ESP32 vs the board's on-board Ethernet vs USB decided at that feature's planning — `web_ui_tech_spec.md`, `typescript_tech_spec.md`, possibly `system_architecture_spec.md` join the set then). Also out: regulatory certification, multi-oven, cloud anything.
+**Out of scope:** regulatory certification, multi-oven fleet management, cloud dependencies (all control/UI stays local USB or authenticated LAN).
 
 **Build path:** the hardware starts as a **breadboard/wired prototype** and moves to a **PCB once the controller is operational** — the PCB is produced by the reflow oven itself (the oven builds its own upgrade).
 
@@ -30,7 +35,8 @@ Decided during doc-1 assembly and ratified at doc-2 round 1. Recorded objections
 | Graphics | LVGL (family default) | pinned tag |
 | File system | FatFS (family default) | pinned |
 | Build | CMake + Ninja + `arm-none-eabi-gcc`, flash/debug via on-board ST-Link | toolchain answers §8 |
-| Board | STM32F746G-DISCO (lead decision; F769I-DISCO rejected — MIPI-DSI bring-up cost without vendor middleware) | component catalog §5 |
+| Board | **`NUCLEO-F767ZI`** (active headless dev board from 2026-12-09, `boards/nucleo_f767zi/`) + **`STM32F746G-DISCO`** (preserved `boards/stm32f746g_disco/` for Phase 6 dedicated screen; F769I-DISCO rejected — MIPI-DSI bring-up cost without vendor middleware) | component catalog §5 |
+| Web UI / Bridge | TypeScript + Vite + Tailwind (Phase 4 Web UI; spec delta at P4 entry, zero Python) + ESP32 Wi-Fi UART bridge (Phase 5) | `project_plan.md` P4–P5 |
 
 **Recorded objections (kept verbatim from `spec_selection.md`):** Option B (C++23/TouchGFX) rejected — TouchGFX code-gen fights base §6's app-layer split, `cpp23_tech_spec.md` is host-first. Option C (mixed C/C++23) rejected — two language specs on one firmware image, no boundary rules. ThreadX rejected — less community material. Zephyr rejected — west/devicetree/Kconfig app model conflicts with the CMake + `deps.json` manifest discipline. Lead's refinements: FreeRTOS pulled from GitHub; home-grown CMSIS-based wrapper ("create our own library wrapper based on CMSIS").
 
@@ -49,13 +55,14 @@ Bus-mediated pub/sub (base §4–§5): systems know data, never each other's beh
 | `run_logger` | 1 Hz run telemetry to per-run file + index; run summary on completion | run history |
 | `access_control` | accounts, PIN sign-in, role resolution, permission checks (wired in late; contracts carry actor from day one) | accounts, sessions, roles |
 | `gui` | LVGL screens, graph rendering (coalesced to 10 Hz), touch input → commands | display/UI state |
-| `storage` | FatFS volume lifecycle: mount, card presence, errors, graceful degradation | volume state |
+| `storage` | FatFS volume lifecycle: mount, card presence, errors, graceful degradation (Phase 6) | volume state |
+| `host_link` | framed serial telemetry & command codec (USB VCP in P3–P4, ESP32 UART in P5); zero safety authority; non-blocking RX/TX | link health, frame codec state |
 
 ### 3.2 Event / command catalog (draft — names normative)
 
-**Events (past tense, broadcast):** `TemperatureSampled` (°C ×100, validity, timestamp) · `PhaseChanged` (segment index, phase label) · `RunStarted` (profile id, actor) · `RunCompleted` (outcome, summary ref) · `RunAborted` (actor, reason) · `SetpointOverridden` (value, actor, session-scoped) · `FaultRaised` / `FaultCleared` (code, severity) · `ProfileSaved` / `ProfileDeleted` / `ProfileListChanged` · `LogFinalized` (run file ref) · `UserSignedIn` / `UserSignedOut` (role) · `CardMounted` / `CardRemoved` · `HealthChanged` (system, status).
+**Events (past tense, broadcast):** `TemperatureSampled` (°C ×100, validity, timestamp) · `PhaseChanged` (segment index, phase label) · `RunStarted` (profile id, actor) · `RunCompleted` (outcome, summary ref) · `RunAborted` (actor, reason) · `SetpointOverridden` (value, actor, session-scoped) · `FaultRaised` / `FaultCleared` (code, severity) · `ProfileSaved` / `ProfileDeleted` / `ProfileListChanged` · `LogFinalized` (run file ref) · `UserSignedIn` / `UserSignedOut` (role) · `CardMounted` / `CardRemoved` · `LinkStatusChanged` (transport, state) · `HealthChanged` (system, status).
 
-**Commands (imperative, single handler, correlation id where answered):** `StartRun` (profile id, actor) → `RunStarted`/error · `AbortRun` (actor) · `OverrideSetpoint` (°C ×100, actor) · `SaveProfile` (record, actor) · `DeleteProfile` (id, actor) · `SignIn` / `SignOut` (account, PIN) · `CreateAccount` / `DeleteAccount` (actor, target) · `UpdateSettings` (section, fields, actor) · `DeleteRunLog` (id, actor). Request/response is a pattern over the bus with correlation ids (base §5) — no second channel.
+**Commands (imperative, single handler, correlation id where answered):** `StartRun` (profile id, actor) → `RunStarted`/error · `AbortRun` (actor) · `SelectProfile` (id, actor) · `OverrideSetpoint` (°C ×100, actor) · `SaveProfile` (record, actor) · `DeleteProfile` (id, actor) · `ClearFault` / `ResetFault` (code, actor) · `GetStatus` (actor) · `SignIn` / `SignOut` (account, PIN) · `CreateAccount` / `DeleteAccount` (actor, target) · `UpdateSettings` (section, fields, actor) · `DeleteRunLog` (id, actor). Request/response is a pattern over the bus with correlation ids (base §5) — no second channel.
 
 ### 3.3 Per-system execution decisions (embedded_system_spec §5, §12)
 
@@ -64,13 +71,14 @@ Bus-mediated pub/sub (base §4–§5): systems know data, never each other's beh
 | `temp_sampling` | own task | 8 × 16 B | DropOldest | 4 | 100 ms | 20 ms |
 | `oven_control` | own task | 8 × 32 B | DropNewest + busy error | 3 | 1000 ms (PID/window) | 100 ms |
 | `safety_monitor` | own task | 8 × 32 B | DropOldest | 5 (highest app) | 500 ms | 50 ms |
+| `host_link` | own task | 16 × 64 B | DropOldest | 1 | 100 ms (10 Hz telemetry) + RX poll | 100 ms |
 | `run_logger` | own task | 16 × 32 B | DropOldest | 1 | event + 1 Hz flush | 500 ms |
 | `profile_store` | worker task | 8 × 256 B | DropNewest + busy error | 1 | event-driven | 2 s (SD write) |
 | `access_control` | worker task | 8 × 64 B | DropNewest + busy error | 2 | event-driven | 200 ms |
 | `gui` | own task | 16 × 32 B | DropOldest | 2 | 33 ms render tick | 100 ms (touch→visual) |
 | `storage` | worker task | 8 × 32 B | DropOldest | 1 | event-driven | 1 s |
 
-Payloads stay inside the image (plain structs, `embedded_c_tech_spec.md` §9). No payload crosses a link in v1; if the future remote feature ships, its transport payloads are fixed-width and schema-registered then (embedded_system_spec §5 serialization-by-shape).
+In-image bus payloads stay plain structs (`embedded_c_tech_spec.md` §9); `host_link` serializes explicitly into versioned, CRC16-protected fixed wire frames (`embedded_system_spec.md` §5 serialization-by-shape) shared across USB (P4) and ESP32 UART (P5).
 
 ### 3.4 Roles & permissions (cross-cutting)
 
@@ -90,7 +98,7 @@ Enforcement lives in the owning systems (commands carry an actor; the handler ch
 
 - **Dimensions:** touch-to-visual response ≤ 100 ms; temp sampling sustained 10 Hz for hours (a full reflow run, hours of soak runs); graph updates coalesced to 10 Hz redraw; control loop 1 Hz with a 2 s output window; boot-to-ready ≤ 5 s; log write latency invisible to the run.
 - **Levers:** design first — telemetry coalescing to render cadence, deferred SD writes (run_logger buffers, flushes 1 Hz), double-buffered framebuffers; internal accelerators — FPU (PID), LTDC + DMA2D (framebuffer/blend; LVGL flush over DMA where the driver allows), SPI + DMA for MAX31855 reads; external offload — the **MAX31855 itself** (ADC, cold-junction compensation, linearisation, digital interface — catalog row §5).
-- **Budgets:** flash ≤ 800 KB (80 % of 1 MB), RAM ≤ 240 KB (75 % of 320 KB general SRAM: 64 KB DTCM + 240 KB SRAM1 + 16 KB SRAM2 per DS10916 Rev 5; framebuffers live in external 8 MB SDRAM); stack per task budgeted at plan time; gate-1 facts (embedded_c §14 D6).
+- **Budgets:** flash ≤ 800 KB, RAM ≤ 240 KB held conservatively across **both** `NUCLEO-F767ZI` (2 MB flash / 512 KB SRAM) and `STM32F746G-DISCO` (1 MB flash / 320 KB SRAM; framebuffers in external 8 MB SDRAM in Phase 6); 1–10 Hz non-blocking `host_link` UART telemetry; stack per task budgeted at plan time; gate-1 facts (embedded_c §14 D6).
 
 ## 5. Hardware Component Catalog (embedded_system_spec §4)
 
@@ -98,7 +106,9 @@ Component documents (datasheets, reference manuals, errata) are tracked **by ref
 
 | Part | Role | Interface | Criticality | Why chosen | Driver status | Documents |
 |---|---|---|---|---|---|---|
-| STM32F746G-DISCO | MCU + display + touch + ST-Link carrier | LTDC RGB 480×272; FT5336/FT6x06 I2C touch; SDMMC; SPI; 5 V in | Essential | lead's candidate set; chosen over F769I-DISCO (DSI bring-up cost) | `ws-hal-stm32f7-embedded-c` (create) | `STM32F746NG_datasheet.pdf`, `STM32F746_reference_manual.pdf`, `STM32F746_errata.pdf`, `UM1907_board_user_manual.pdf` |
+| NUCLEO-F767ZI | Active headless MCU dev board (`STM32F767ZIT6`, ST-Link/V2-1, `B1` abort, `LD1–LD3`) | SPI1 (MAX31855), GPIO (SSR), USART3 (VCP), USART6 (ESP32), 5 V `E5V` | Essential (active dev, P1–P5) | on hand; same STM32F7 HAL family after DISCO #1 `U9` 3.3 V short | `ws-hal-stm32f7-embedded-c` (`v0.3.0`) | `UM1974`, `DS11532`, `RM0410`, `ES0334` (collected in `P2.S4.T1`) |
+| STM32F746G-DISCO | MCU + display + touch + ST-Link carrier *(preserved for Phase 6 dedicated screen)* | LTDC RGB 480×272; FT5336/FT6x06 I2C touch; SDMMC; SPI2; 5 V in | Phase 6 (screen) | lead's original display carrier; unit #1 shorted at `U9` during P1.S2.T1 | `ws-hal-stm32f7-embedded-c` | `STM32F746NG_datasheet.pdf`, `STM32F746_reference_manual.pdf`, `STM32F746_errata.pdf`, `UM1907_board_user_manual.pdf` |
+| ESP32 Wi-Fi module (Phase 5) | Wireless UART ↔ Wi-Fi WebSocket bridge to Web UI/server (zero safety authority) | Secondary STM32 UART (`USART6` 3.3 V), dedicated 3.3 V reg from 5 V buck (350–500 mA TX bursts) | Phase 5 (wireless) | decouples oven from USB tether before adding on-oven screen | standalone bridge firmware | exact MPN + datasheet collected in `P5.S1.T1` |
 | PMT-12V35W2BA | mains → 12 V 35 W AC/DC supply | mains in, 12 V out | Essential | on hand | n/a (power) | `PMT-12V35W2BA_datasheet.pdf` |
 | LM2596TV-ADJG | buck 12 V → 5 V board rail | analog power | Essential | on hand | n/a (power) | `LM2596_datasheet.pdf` |
 | D2410PG | SSR, switches oven heater (240 VAC ≤ 10 A) | DC control input, driven low-side | Essential | on hand | driven via `ws-hal-stm32f7-embedded-c` timer/GPIO | `D2410PG_datasheet.pdf` |
@@ -127,7 +137,7 @@ Component documents (datasheets, reference manuals, errata) are tracked **by ref
 | Pipeline graph inside a system | **Lean** | fixed call sequence inside `temp_sampling` (filter chain), no fan-out/reorder |
 | Runtime config tier / user overrides (Tier 2) | **Adopt** | GUI Settings screen exists |
 | Bootloader / OTA | **Lean** | flash via the workspace (§9) |
-| Host-link / transport system | **Not in v1** | future remote feature brings it |
+| Host-link / transport system | **Adopt (Phase 3–5)** | framed serial telemetry/commands for USB Web UI (P4) and ESP32 wireless bridge (P5); zero safety authority |
 | Graphics (§13) | **Adopt** (LVGL) | display UI exists |
 | File system (§13) | **Adopt** (FatFS) | named persistent files: profiles + run logs |
 | Logging with bounded history | **Adopt** | run history must survive the event (SD per-run files) |
@@ -183,6 +193,7 @@ Lifecycle (every system): `INIT_FAILED`, `CONFIG_INVALID`, `BUS_OVERFLOW`, `TIME
 | `profile_store` | `PROFILE_CORRUPT`, `STORAGE_FULL`, `WRITE_FAILED` |
 | `run_logger` | `LOG_WRITE_FAILED`, `LOG_CHECK_FAILED`, `INDEX_CORRUPT` |
 | `access_control` | `AUTH_FAILED`, `PERMISSION_DENIED`, `ACCOUNT_EXISTS`, `ACCOUNT_MISSING` |
+| `host_link` | `FRAME_MALFORMED`, `CRC_MISMATCH`, `TX_TIMEOUT`, `LINK_LOST`, `UNKNOWN_COMMAND` |
 | `storage` / `gui` | `CARD_MISSING`, `CARD_REMOVED`, `FS_MOUNT_FAILED`, `STORAGE_LOW` / `RENDER_OVERRUN` |
 
 ## 11. Library Decisions (base §8)
@@ -217,14 +228,13 @@ Lib names carry the language per base §8 (`ws-<name>-<language>` — full examp
 |---|---|---|
 | 0 | Foundations | family layout bootstrap (`$WS_ROOT`, orgs, workspaces repo, `stm32/` image), repo scaffold, `deps.json`, `ws-error` + `ws-bus` + `ws-hal-stm32f7` core (clock/gpio/spi/i2c/uart/timer) with host fakes |
 | 1 | Hardware | Breadboard prototype first: KiCad spike → schematic + wiring docs, hazard analysis + fail-safe record (H3), BOM, build, hardware verification gates (hardware_tech_spec §6). Once the controller is operational, move to a PCB — produced by the reflow oven itself |
-| 2 | Sensing & safety | MAX31855 path, `temp_sampling`, `safety_monitor`; host-sim first, on-target second |
-| 3 | Control | `oven_control`: profile engine + PID + 2 s time-proportional window; dummy-load on-target tests |
-| 4 | Storage, profiles, logs | SDMMC + FatFS in HAL, `storage`, `profile_store`, `run_logger`; host tests with fake FS |
-| 5 | GUI | LVGL PC simulator screens (per §12 contracts) → on-device port; graph, live views |
-| 6 | Roles & permissions | `access_control` wiring, command-layer enforcement pass, sign-in UX, account management |
-| 7 | Integration & release | full-profile runs (dummy load → oven), thermal verification, as-built record, user docs, gate-4 user test |
-| 8 | Remote access (post-v1) | connectivity feature — transport decision (ESP32 vs on-board Ethernet vs USB), host bridge, remote UI; spec set gains web_ui/TS (+system_arch) at its planning |
-| 9 | PCB (oven-made) | schematic from the as-built breadboard (incl. any transport hardware P8 revealed), layout, fab, assemble, swap, gate-4 re-run |
+| 2 | Sensing & safety + `NUCLEO-F767ZI` pivot (`S2.4`) | MAX31855 path, `temp_sampling`, `safety_monitor` (software complete); `S2.4` adds `NUCLEO-F767ZI` board target + HAL `v0.3.0` (`USART3`) to complete `P1.S2.T1` & live `P2.S2.T3` |
+| 3 | Control + `host_link` | `oven_control` (profile engine, built-in/RAM profiles, PID, 2 s window, physical `B1` abort) + framed `host_link` serial protocol; dummy-load on-target tests |
+| 4 | Interactive Web UI (USB) | spec delta (`web_ui` + `typescript`), pluggable `Transport`, live Run Dashboard, Profile Editor, Settings, CSV logs over USB (no screen; prove concept early) |
+| 5 | ESP32 wireless bridge | dedicated 3.3 V reg + secondary `USART6`, authenticated Wi-Fi UART bridge carrying identical `host_link` frames, Web UI `WebSocketTransport` (cut USB cord) |
+| 6 | Dedicated screen, storage & roles | on-device SD (`storage`, `profile_store`, `run_logger`), dedicated LVGL touchscreen (PC sim → panel), unified `access_control` (`F9`, `F11`) across screen & Web UI |
+| 7 | Integration & release | full-profile soak & oven runs (dummy load → H3-signed oven), thermal verification, as-built record, user docs, gate-4 sign-off |
+| 8 | PCB (oven-made) | schematic from the as-built breadboard (incl. ESP32 wireless header & controller/display headers), layout, fab, oven-reflowed assembly, swap, gate-4 re-run |
 
 Cross-cutting every phase: role-aware contracts (actor fields + permission seams, not wired until phase 6) · hardware_tech_spec gates wherever energy is involved · fake-HAL host tests before any port.
 
@@ -235,6 +245,10 @@ Cross-cutting every phase: role-aware contracts (actor fields + permission seams
 - **Assumed defaults** (flagged per embedded_c §14): D1–D4, D8, D10–D13 as tabled in §8 — override any at acceptance.
 - **To procure:** thermal cut-out, mains fuse + holder, microSD card — candidates, sizing math, and DigiKey/Mouser search links in `docs/procurement.md` (lead selects exact MPNs; they become BOM rows in P1.S1.T2).
 - **Component docs:** **complete** — all 13 documents present and PDF-verified in `$WS_ROOT/ws-docs/` (2026-11-07); manifest `TO_COLLECT.md`, fetch script `ws-tools/collect_component_docs.sh`. The `embedded_system_spec.md` §4 early-download requirement is satisfied. Pin map drafted at `hardware/wiring/pin_map.md`; its Verify column clears during P1.S1.T3.
-- **Future feature:** remote access — transport (ESP32 vs on-board Ethernet/RJ45 vs USB) and its spec additions deferred to that feature.
+- **2026-12-09 Pivot Open Decisions (none block `S2.4`):**
+  1. **Phase 4 USB Web UI transport:** pure browser **Web Serial API** (zero local server, Chromium/Edge on `localhost`, fastest path) vs thin local **TypeScript/Node or C++** WebSocket bridge (browser-agnostic + disk logging).
+  2. **Link-loss policy during active reflow:** STM32 continues active bounded profile safely under `safety_monitor` + `K1` with `LD3` alert & physical `B1` abort (recommended — avoids ruining a PCB on a brief Wi-Fi hiccup) vs strict heartbeat auto-abort after N seconds.
+  3. **Phase 5 ESP32 toolchain vs zero-Python rule:** containerized **ESP-IDF** (zero Python in project scripts, explicit override at P5) vs stock **ESP-AT** driven from STM32 UART vs **`esp-rs`** (Rust).
+  4. **Phase 6 dedicated screen hardware (ratified at P6 entry):** replacement **STM32F746G-DISCO** (reusing preserved `boards/stm32f746g_disco/`) vs external SPI/RGB touch panel + microSD breakout on **NUCLEO-F767ZI**.
 - **KiCad wrapper:** ungoverned spike, **no Python anywhere** (lead decision) — native agent access or a C++ wrapper; flash/debug automation likewise runs through OpenOCD driven from C++. If the wrapper becomes a governed tool it binds `cpp23_tech_spec.md` (delta confirmation).
 - **Exact phase/segment name set** (preheat/soak/reflow/cool labels) and starter template values finalized in the plan.

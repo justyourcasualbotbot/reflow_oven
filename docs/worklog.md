@@ -185,3 +185,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: hardware/safety/hazard_analysis.md
 - commit: main
 - notes: recorded lead desk-review sign-off in hazard_analysis.md §5; breadboard (verification_record_power.md) and H3 oven (signoff_h3.md) remain unsigned while lead assembles breadboard and finalizes F1/K1 part selection (flagged RS 222-8247 opens at 220C — too low for SAC305 245C peak).
+
+## P1.S2.T1 (bench update) & Plan Amendment — DISCO 3.3 V short & pivot to NUCLEO-F767ZI + Web UI first
+- date: 2026-12-09
+- outcome: done-with-notes (plan amended; P1.S2.T1 resumes Stage 3–4 on NUCLEO-F767ZI via new Stage S2.4)
+- tests: bench Stages 1–3 passed on STM32F746G-DISCO (Alt Option C buck P3=5.10 V, P5=2 mA, P6=25 C; Stage 3 P7=5.01 V, P8=3.31 V, P9=172 mA, P10 hello, F1–F5 PASS) prior to 0.085 Ohm short on DISCO 3.3 V rail (U9 LAN8742A area)
+- handoff: docs/project_plan.md
+- commit: main
+- notes: preserved all completed P0, P1 S1.1, P1 S1.2 Stages 1–3, and P2 software tasks intact; verified ws-hal-stm32f7-embedded-c v0.2.0 already supports SPI1, USART6, and 8 MHz HSE bypass PLL (only WS_UART_3 + configurable STM32F767xx define needed for v0.3.0); inserted Stage S2.4 (P2.S4.T1–T3) for NUCLEO-F767ZI board pivot & bench resume; reordered Phases 3–8 to Control+host_link -> Interactive Web UI (USB) -> ESP32 Wireless Bridge -> Dedicated Screen+Storage+Roles -> Release -> Oven-Made PCB.
