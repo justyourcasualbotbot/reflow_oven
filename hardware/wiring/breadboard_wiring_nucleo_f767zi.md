@@ -1,10 +1,10 @@
 # breadboard_wiring_nucleo_f767zi.md — Pin-to-Pin Wiring Guide (`NUCLEO-F767ZI`)
 
-**Date:** 2026-12-09 · **Task:** `P2.S4.T3` · **Board:** `NUCLEO-F767ZI` (`MB1137`, `STM32F767ZIT6`) · **Pin authority:** [pin_map_nucleo_f767zi.md](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/wiring/pin_map_nucleo_f767zi.md) (VERIFIED against `UM1974 Rev 11`, `DS11532`, `RM0410 Rev 5`)
+**Date:** 2026-12-09 · **Task:** `P2.S4.T3` · **Board:** `NUCLEO-F767ZI` (`MB1137`, `STM32F767ZIT6`) · **Pin authority:** [pin_map_nucleo_f767zi.md](pin_map_nucleo_f767zi.md) (VERIFIED against `UM1974 Rev 11`, `DS11532`, `RM0410 Rev 5`)
 
 **Stage Schematics (0 ERC violations):**
-- **Stage 3 (Nucleo + SSR Driver):** [stage3_nucleo_ssr.pdf](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/schematics/bringup/render/stage3_nucleo_ssr.pdf) · [stage3_nucleo_ssr.svg](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/schematics/bringup/render/stage3_nucleo_ssr.svg)
-- **Stage 4 (Nucleo + MAX31855K):** [stage4_nucleo_max31855.pdf](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/schematics/bringup/render/stage4_nucleo_max31855.pdf) · [stage4_nucleo_max31855.svg](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/schematics/bringup/render/stage4_nucleo_max31855.svg)
+- **Stage 3 (Nucleo + SSR Driver):** [stage3_nucleo_ssr.pdf](../schematics/bringup/render/stage3_nucleo_ssr.pdf) · [stage3_nucleo_ssr.svg](../schematics/bringup/render/stage3_nucleo_ssr.svg)
+- **Stage 4 (Nucleo + MAX31855K):** [stage4_nucleo_max31855.pdf](../schematics/bringup/render/stage4_nucleo_max31855.pdf) · [stage4_nucleo_max31855.svg](../schematics/bringup/render/stage4_nucleo_max31855.svg)
 
 > [!IMPORTANT]
 > **Reuse your already-passed breadboard hardware!**
@@ -37,7 +37,7 @@ Before attaching **any** breadboard wires to the `NUCLEO-F767ZI`, verify the bra
 
 ## 1. Stage 3 (Nucleo) — External 5 V Power & SSR Driver Connection
 
-**Open Schematic:** [stage3_nucleo_ssr.pdf](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/schematics/bringup/render/stage3_nucleo_ssr.pdf)
+**Open Schematic:** [stage3_nucleo_ssr.pdf](../schematics/bringup/render/stage3_nucleo_ssr.pdf) · [stage3_nucleo_ssr.svg](../schematics/bringup/render/stage3_nucleo_ssr.svg)
 
 > [!CAUTION]
 > **Power-Up Order (`UM1974` §7.4.2):** When `JP3` is on **`E5V` (pins 1–2)** and `JP1` is **OFF**, you **MUST turn ON the 12 V / 5.10 V external supply FIRST** (verify green `LD6` PWR turns ON) and **THEN plug USB `CN1`**! Never plug USB `CN1` first while `JP3` is on `E5V`.
@@ -72,7 +72,7 @@ Before attaching **any** breadboard wires to the `NUCLEO-F767ZI`, verify the bra
 
 ## 2. Stage 4 (Nucleo) — MAX31855K Breakout (`SPI1`, **3.3 V ONLY**)
 
-**Open Schematic:** [stage4_nucleo_max31855.pdf](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/schematics/bringup/render/stage4_nucleo_max31855.pdf)
+**Open Schematic:** [stage4_nucleo_max31855.pdf](../schematics/bringup/render/stage4_nucleo_max31855.pdf) · [stage4_nucleo_max31855.svg](../schematics/bringup/render/stage4_nucleo_max31855.svg)
 
 > [!CAUTION]
 > **MAX31855 ABSOLUTE MAXIMUM `VCC` = `4.0 V`!**
@@ -99,7 +99,7 @@ Before attaching **any** breadboard wires to the `NUCLEO-F767ZI`, verify the bra
 ### 2.3 Stage 4 Powered Check & Stage 4B Live Phase 2 Sensing (`B1–B6`)
 1. Turn **12 V ON FIRST** (check `LD6` green PWR ON) → **THEN** plug USB `CN1`.
 2. **`N-F6`:** Probe MAX31855 `VCC` = **`3.30 V ± 0.10 V`**, `CS` (`PD14`) ≈ **`3.3 V`**, IC stays **cool**.
-3. Run `scripts/monitor.sh` and press **`B2` (RESET)** — complete `B1–B6` in [bench_bringup_workbook.md](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/safety/bench_bringup_workbook.md) & [bringup_sensing.md](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/notes/bringup_sensing.md):
+3. Run `scripts/monitor.sh` and press **`B2` (RESET)** — complete `B1–B6` in [bench_bringup_workbook.md](../safety/bench_bringup_workbook.md) & [bringup_sensing.md](../notes/bringup_sensing.md):
    - **`LD1` (green)** stays ON while running.
    - **`LD3` (red)** turns **OFF** when `state=VALID` and `faults=0x0000`, and snaps **ON** immediately when you disconnect a thermocouple lead (`B4`: `state=OPEN`, `faults=0x0002`/`0x0022`, `ssr=OFF`, `V(PF12)=0.0 V`)!
    - Reconnecting the thermocouple (`B5`) restores `state=VALID` while **`LD3` red stays ON** and `faults=` stays latched until reset/clear!

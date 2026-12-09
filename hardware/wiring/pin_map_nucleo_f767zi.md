@@ -2,7 +2,7 @@
 
 **Status:** **VERIFIED (2026-12-09 — `P2.S4.T1` Active Board Pivot)** · **Task:** `P2.S4.T1` · **Board:** `NUCLEO-F767ZI` (`MB1137`, `STM32F767ZIT6` LQFP144) · **Primary authorities:** `UM1974 Rev 11` (STM32 Nucleo-144 User Manual, §7.4–§7.12, Tables 6–12, 19, 21), `DS11532` (STM32F767xx Datasheet, Tables 11 & 13), `RM0410 Rev 5` (STM32F76xxx Reference Manual, §6.4.1 / §6.4.4 GPIO reset states), `ES0334` (STM32F76xxx/77xxx Errata) — all in `$WS_ROOT/ws-docs/`.
 
-**Companion pin map:** [pin_map.md](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/wiring/pin_map.md) (`STM32F746G-DISCO`, kept intact for Phase 6 on-oven display).
+**Companion pin map:** [pin_map.md](pin_map.md) (`STM32F746G-DISCO`, kept intact for Phase 6 on-oven display).
 
 **Rule (`embedded_system_spec.md` §4):** Every pin allocated here matches `boards/nucleo_f767zi/board_pins.h` and feeds HAL config tables (`k_<periph>_cfg`) verbatim. **A pin not on this map is not allocated.**
 

@@ -10,7 +10,7 @@
 ## 1. Prerequisites (`NUCLEO-F767ZI` Active Pin Map)
 
 - [ ] `hardware/safety/bench_bringup_workbook.md` Nucleo Stage 3 (`N-U3/U9/U10/U12`, `N-P7..P10`, `N-F1..F5`) PASS — OR standalone USB `U5V` (`JP3` on pins 3–4, external 12 V/5 V disconnected) if testing H1 sensing standalone.
-- [ ] MAX31855 breakout wired per [pin_map_nucleo_f767zi.md](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/wiring/pin_map_nucleo_f767zi.md) and [stage4_nucleo_max31855.pdf](file:///srv/ai/projects/embedded_core/reflow_oven/hardware/schematics/bringup/render/stage4_nucleo_max31855.pdf):
+- [ ] MAX31855 breakout wired per [pin_map_nucleo_f767zi.md](../wiring/pin_map_nucleo_f767zi.md) and [stage4_nucleo_max31855.pdf](../schematics/bringup/render/stage4_nucleo_max31855.pdf):
   - `VCC` → **`CN8` pin 7** (`+3.3 V`, with `100 nF` decoupling cap `C1` to `GND`)
   - `GND` → **`CN8` pin 11** (`GND`)
   - `SCK` → **`PA5`** (`CN7` pin 10 / Arduino **`D13`**, `SPI1_SCK` AF5, zero LED load)
