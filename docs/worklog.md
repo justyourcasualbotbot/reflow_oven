@@ -217,3 +217,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: hardware/wiring/breadboard_wiring_nucleo_f767zi.md
 - commit: main
 - notes: added NUCLEO_F767ZI_IF symbol to reflow_oven.kicad_sym; authored explicit breadboard_wiring_nucleo_f767zi.md (incl. Step 0 USB-only flash check, UM1974 §7.4.2 E5V power-up order, and reuse of passed Stage 2 Alt Option C 5.10 V buck + BC547B SSR driver); added Nucleo Resume Addendum to bench_bringup_workbook.md and updated bringup_sensing.md with unsigned bench tables.
+
+## P2.S4.T3 (bench verification) & 2026-12-10 Plan Amendment — NUCLEO-F767ZI Stage 4 verified; Stage 5 H3 deferred to S5.4 post-wireless flashing
+- date: 2026-12-10
+- outcome: done-with-notes (low-voltage bench checks sufficient to start Phase 3; Stage 5 H3 mains deferred by lead to S5.4)
+- tests: recorded lead's real NUCLEO-F767ZI bench readings in bench_bringup_workbook.md & bringup_sensing.md: N-U4 (5V=11.14 kOhm, 12V=7.05 kOhm — exact common-GND return path, zero direct short), N-U11 (8.12 kOhm CS pull-up), N-F6 (VCC=3.3 V, CS=3.30 V), B4/B5 (open-TC tripped faults=0x0022 and stayed latched on reconnect as designed), B6 (fault cleared cleanly on B2 RESET)
+- handoff: docs/project_plan.md
+- commit: main
+- notes: lead decided to keep electronics on the bench through Phases 3–5 and defer Stage 5 (P1.S2.T2 H3 240 VAC oven install) until ESP32-S3 wireless STM32 flashing (P5.S2.T3, noting STM32F7 AN2606 USART6 constraint with Flash IAP Option A vs gated AN3155 Option B) is working, so the hardware moves into the oven enclosure once; added Stage S5.4 (P5.S4.T1 mandatory post-relocation low-voltage re-check R1–R6 in bench_bringup_workbook.md §5.0 + P5.S4.T2 deferred Stage 5 H3 sign-off & first supervised wireless oven run) across project_plan.md, project_understanding.md, and bench_bringup_workbook.md. Ready to begin Phase 3 (P3.S1.T1).

@@ -1,15 +1,16 @@
 # project_understanding.md — Reflow Oven Controller
 
-**Status:** accepted (2026-11-24) · **Amended:** 2026-12-09 (Strategic Pivot — `NUCLEO-F767ZI` active dev board, Interactive Web UI over USB → ESP32 wireless bridge → Dedicated on-oven screen) · **Date:** 2026-11-07 · **Spec set:** `base_tech_spec.md`, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md` (see `spec_selection.md`; `web_ui_tech_spec.md` + `typescript_tech_spec.md` join at Phase 4 entry)
+**Status:** accepted (2026-11-24) · **Amended:** 2026-12-09 (`NUCLEO-F767ZI` pivot + Web UI → ESP32 → Screen) & **2026-12-10** (defer Stage 5 H3 mains until post-Phase 5 ESP32 wireless STM32 flashing + `S5.4` Bench-to-Oven Transfer & Re-Verification Gate) · **Date:** 2026-11-07 · **Spec set:** `base_tech_spec.md`, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md` (see `spec_selection.md`; `web_ui_tech_spec.md` + `typescript_tech_spec.md` join at Phase 4 entry)
 
 ## 1. Project Idea & Scope
 
 A reflow-soldering oven controller built from a desktop oven (NZ, 240 V mains). Firmware on an **STM32F7** board (**`NUCLEO-F767ZI`** active headless development target from 2026-12-09 after the initial `STM32F746G-DISCO` unit developed a 3.3 V rail short at `U9`; **`boards/stm32f746g_disco/` preserved intact** for the dedicated-screen phase) reads a K-type thermocouple through a **MAX31855** amplifier, drives a **Crydom D2410PG SSR** (via **BC547B**) switching the oven's heating elements, and executes closed-loop reflow profiles (PID + time-proportional output). Power chain: mains → **PMT-12V35W2BA** (12 V 35 W) → **LM2596TV-ADJG** buck (5 V) → board rails. This is the lead's first embedded project and a learning experience; deliberate extra complexity is acceptable when the lead asks for it.
 
-**Staged UI & connectivity delivery (2026-12-09 amendment):**
-1. **Interactive Web UI over USB first (Phase 4):** prove the reflow oven concept early with zero screen hardware — live target-vs-measured curve plotting, profile editing, Start/Abort, setpoint override, fault banner, and browser CSV export over framed serial (`host_link`).
-2. **ESP32 wireless bridge second (Phase 5):** replace the tethered USB cable with a Wi-Fi UART bridge carrying the exact same `host_link` frames wirelessly to the Web UI / server (authenticated LAN; zero safety authority on ESP32 or Web UI).
-3. **Dedicated on-oven screen + SD storage + roles third (Phase 6):** once the oven, Web UI, and wireless path are proven, add the standalone local LVGL touchscreen (replacement `STM32F746G-DISCO` or dedicated display), on-device SD profile/run storage, and unified Guest/Operator/Admin enforcement.
+**Staged UI, wireless & oven-transfer delivery (2026-12-09 / 2026-12-10 amendments):**
+1. **Interactive Web UI over USB on bench dummy load first (Phase 4):** prove the reflow controller & UI early with zero screen hardware — live target-vs-measured curve plotting, profile editing, Start/Abort, setpoint override, fault banner, and browser CSV export over framed serial (`host_link`).
+2. **ESP32-S3 wireless bridge + wireless STM32 flashing second (Phase 5 `S5.1–S5.3`, on bench):** replace the tethered USB cable with an authenticated Wi-Fi UART bridge carrying identical `host_link` frames PLUS safety-gated wireless STM32 firmware flashing (`P5.S2.T3`), so the board never has to be pulled back out of the oven for USB flashing.
+3. **Single Bench-to-Oven Transfer, Re-Verification (`R1–R6`) & Stage 5 H3 Mains third (Phase 5 `S5.4`):** move the proven electronics from bench breadboard into the oven enclosure **once**, re-verify low-voltage rails, `Q1` fail-safe pull-down, SSR hold-off (`F1–F5`), live MAX31855 (`B1–B5`), and wireless flashing (`R1–R6`) BEFORE connecting 240 VAC, then complete deferred Stage 5 (`P1.S2.T2` H3 sign-off) and first supervised wireless oven run.
+4. **Dedicated on-oven screen + SD storage + roles fourth (Phase 6):** once the oven, Web UI, and wireless path are proven, add the standalone local LVGL touchscreen (replacement `STM32F746G-DISCO`), on-device SD profile/run storage, and unified Guest/Operator/Admin enforcement.
 
 **v1 features (on-device touch GUI, LVGL):**
 
@@ -37,7 +38,7 @@ Decided during doc-1 assembly and ratified at doc-2 round 1. Recorded objections
 | Build | CMake + Ninja + `arm-none-eabi-gcc`, flash/debug via on-board ST-Link | toolchain answers §8 |
 | Board | **`NUCLEO-F767ZI`** (active headless dev board from 2026-12-09, `boards/nucleo_f767zi/`) + **`STM32F746G-DISCO`** (preserved `boards/stm32f746g_disco/` for Phase 6 dedicated screen; Phase 8 custom PCB adds an on-board external display connector) | component catalog §5 |
 | Local Server + Web UI | Thin local **C++23** backend (`Boost.Asio` + `Boost.Beast` + `nlohmann_json` + `ws-error/bus/config-cpp23` + Catch2 v3) + **React 19 + TypeScript 5.9 + Vite 8 + Tailwind v4 + `uplot` + Zustand + `@tanstack/react-router` + `ws-error-typescript` + `pnpm`/Node 24 + Biome + Vitest + Playwright** (aligned with `lift-lab` / `ws-workspaces-cpp23-web`; spec delta at P4 entry) | `project_plan.md` P4 |
-| Wireless Bridge + Protocol | Self-contained **ESP32 (`ESP-IDF` C/C++)** + shared zero-heap **C17 wire protocol lib** compiled identically on STM32, ESP32, and the C++23 server | `project_plan.md` P3/P5 |
+| Wireless Bridge + Protocol + Flashing | Self-contained **ESP32-S3 (`ESP-IDF` C/C++)** + shared zero-heap **C17 wire protocol lib** compiled identically on STM32, ESP32, and the C++23 server + safety-gated wireless STM32 flashing (`P5.S2.T3`) | `project_plan.md` P3/P5 |
 
 **Recorded objections (kept verbatim from `spec_selection.md`):** Option B (C++23/TouchGFX) rejected — TouchGFX code-gen fights base §6's app-layer split, `cpp23_tech_spec.md` is host-first. Option C (mixed C/C++23) rejected — two language specs on one firmware image, no boundary rules. ThreadX rejected — less community material. Zephyr rejected — west/devicetree/Kconfig app model conflicts with the CMake + `deps.json` manifest discipline. Lead's refinements: FreeRTOS pulled from GitHub; home-grown CMSIS-based wrapper ("create our own library wrapper based on CMSIS").
 
@@ -137,7 +138,7 @@ Component documents (datasheets, reference manuals, errata) are tracked **by ref
 | Policy framework (§10) | **Lean** | PID gains / safety thresholds are plain config fields (Tier-2 whitelist §10) + `switch` on run state; adopt policies later if product variants appear |
 | Pipeline graph inside a system | **Lean** | fixed call sequence inside `temp_sampling` (filter chain), no fan-out/reorder |
 | Runtime config tier / user overrides (Tier 2) | **Adopt** | GUI Settings screen exists |
-| Bootloader / OTA | **Lean** | flash via the workspace (§9) |
+| Bootloader / OTA | **Adopt (Phase 5 `P5.S2.T3`)** | ST-Link via workspace primary in P0–P4; Phase 5 adds safety-gated wireless STM32 flashing via ESP32-S3 (Flash IAP over `USART6` Option A, or `AN3155` ROM bootloader over `USART3`/`USART1` + service-gated `NRST`/`BOOT0` Option B, per STM32F7 `AN2606`) so the board moves into the oven enclosure once |
 | Host-link / transport system | **Adopt (Phase 3–5)** | framed serial telemetry/commands for USB Web UI (P4) and ESP32 wireless bridge (P5); zero safety authority |
 | Graphics (§13) | **Adopt** (LVGL) | display UI exists |
 | File system (§13) | **Adopt** (FatFS) | named persistent files: profiles + run logs |
@@ -228,13 +229,14 @@ Lib names carry the language per base §8 (`ws-<name>-<language>` — full examp
 | # | Phase | Outcome |
 |---|---|---|
 | 0 | Foundations | family layout bootstrap (`$WS_ROOT`, orgs, workspaces repo, `stm32/` image), repo scaffold, `deps.json`, `ws-error` + `ws-bus` + `ws-hal-stm32f7` core (clock/gpio/spi/i2c/uart/timer) with host fakes |
-| 1 | Hardware | Breadboard prototype first: KiCad spike → schematic + wiring docs, hazard analysis + fail-safe record (H3), BOM, build, hardware verification gates (hardware_tech_spec §6). Once the controller is operational, move to a PCB — produced by the reflow oven itself |
-| 2 | Sensing & safety + `NUCLEO-F767ZI` pivot (`S2.4`) | MAX31855 path, `temp_sampling`, `safety_monitor` (software complete); `S2.4` adds `NUCLEO-F767ZI` board target + HAL `v0.3.0` (`USART3`) to complete `P1.S2.T1` & live `P2.S2.T3` |
-| 3 | Control + `host_link` | `oven_control` (profile engine, built-in/RAM profiles, PID, 2 s window, physical `B1` abort) + framed `host_link` serial protocol; dummy-load on-target tests |
-| 4 | Interactive Web UI (USB) | spec delta (`web_ui` + `typescript`), pluggable `Transport`, live Run Dashboard, Profile Editor, Settings, CSV logs over USB (no screen; prove concept early) |
-| 5 | ESP32 wireless bridge | dedicated 3.3 V reg + secondary `USART6`, authenticated Wi-Fi UART bridge carrying identical `host_link` frames, Web UI `WebSocketTransport` (cut USB cord) |
-| 6 | Dedicated screen, storage & roles | on-device SD (`storage`, `profile_store`, `run_logger`), dedicated LVGL touchscreen (PC sim → panel), unified `access_control` (`F9`, `F11`) across screen & Web UI |
-| 7 | Integration & release | full-profile soak & oven runs (dummy load → H3-signed oven), thermal verification, as-built record, user docs, gate-4 sign-off |
+| 1 | Hardware (low-voltage bench) | Breadboard prototype first: KiCad spike → schematic + wiring docs, hazard analysis + fail-safe record (H3), BOM, Stages 1–4 bench verification (`P1.S2.T1` verified 2026-12-10). Stage 5 H3 oven wiring (`P1.S2.T2`) deferred to `S5.4` post-wireless flashing |
+| 2 | Sensing & safety + `NUCLEO-F767ZI` pivot (`S2.4`) | MAX31855 path, `temp_sampling`, `safety_monitor`, `NUCLEO-F767ZI` board target + HAL `v0.3.0` (`USART3`), live sensing & fault latch verified on bench (2026-12-10) |
+| 3 | Control + `host_link` | `oven_control` (profile engine, built-in/RAM profiles, PID, 2 s window, physical `B1` abort) + shared C17 protocol + framed `host_link` serial protocol; bench dummy-load tests |
+| 4 | Interactive Web UI (USB, bench dummy load) | spec delta (`cpp23` + `web_ui` + `typescript`), thin C++23 server + React/Vite/`uplot` UI over USB (no screen; bench dummy load only) |
+| 5 | ESP32-S3 wireless bridge + wireless flashing (`S5.1–S5.3`) | dedicated 3.3 V reg + ESP32-S3 UART bridge, authenticated Wi-Fi WebSocket link, safety-gated wireless STM32 flashing (`P5.S2.T3`) verified on bench dummy load |
+| 5.4 | Bench-to-oven transfer, re-check & Stage 5 H3 (`S5.4`) | single move from bench into oven enclosure, mandatory low-voltage post-relocation re-check (`bench_bringup_workbook.md` §5.0 `R1–R6`), deferred Stage 5 H3 mains (`P1.S2.T2` + `signoff_h3.md`), first supervised wireless oven run |
+| 6 | Dedicated screen, storage & roles | on-device SD (`storage`, `profile_store`, `run_logger`), dedicated LVGL touchscreen on replacement `STM32F746G-DISCO` (PC sim → panel), unified `access_control` (`F9`, `F11`) across screen & Web UI |
+| 7 | Integration & release | full-profile soak & real PCB oven reflow (after `S5.4` H3 sign-off), thermal verification, as-built record, user docs, gate-4 sign-off |
 | 8 | PCB (oven-made) | schematic from the as-built breadboard (incl. ESP32 wireless header & controller/display headers), layout, fab, oven-reflowed assembly, swap, gate-4 re-run |
 
 Cross-cutting every phase: role-aware contracts (actor fields + permission seams, not wired until phase 6) · hardware_tech_spec gates wherever energy is involved · fake-HAL host tests before any port.
@@ -251,5 +253,9 @@ Cross-cutting every phase: role-aware contracts (actor fields + permission seams
   2. **Link-loss policy during active reflow:** STM32 continues the bounded active profile safely under **`safety_monitor` (`F1–F5`) + `K1`** with `LD3` `LINK_LOST` alert & physical `B1` (`PC13`) abort live.
   3. **Phase 5 ESP32 toolchain & protocol:** Self-contained **ESP32** in **C/C++ via containerized `ESP-IDF`** (`ws-workspaces/esp32`, zero Python in project scripts), communicating with STM32 and the C++23 server via a **shared pure-C17 wire protocol library** (universal fixed-width structs + CRC16).
   4. **Phase 6 & Phase 8 display path:** Replacement **`STM32F746G-DISCO`** for Phase 6 (reusing preserved `boards/stm32f746g_disco/`), then an **external display** (with an on-board display connector and optional STM32 chip port) when building the **Phase 8 custom PCB**.
+- **2026-12-10 Bench-to-Oven & Wireless Flashing Decisions (RATIFIED by Lead):**
+  1. **Bench hardware sufficiency:** Stages 1–4 low-voltage hardware & live MAX31855 fault-latch/reset checks (`N-U4`, `N-U11`, `N-F6`, `B4`/`B5` `0x0022` latch, `B6` reset clear) are sufficient to move into Phase 3–5 software & bench dummy-load development.
+  2. **Defer Stage 5 (`P1.S2.T2`, H3 240 VAC) until post-Phase 5 wireless STM32 flashing:** hardware stays on the bench until ESP32-S3 wireless bridge + wireless STM32 flashing (`P5.S2.T3`) work, so the controller transfers into the oven enclosure **once** without removal for ST-Link flashing.
+  3. **Mandatory Post-Relocation Re-Check (`S5.4` / `bench_bringup_workbook.md` §5.0 `R1–R6`):** after moving from bench to oven and BEFORE attaching H3 240 VAC mains, re-verify unpowered shorts, `R2` fail-safe pull-down, loaded low-voltage rails, `F1–F5` SSR hold-off, live `B1–B5` MAX31855 + open-TC trip, and in-enclosure wireless flash + `B1` abort.
 - **KiCad wrapper:** ungoverned spike, **no Python anywhere** (lead decision) — native agent access or a C++ wrapper; flash/debug automation likewise runs through OpenOCD driven from C++. If the wrapper becomes a governed tool it binds `cpp23_tech_spec.md` (delta confirmation).
 - **Exact phase/segment name set** (preheat/soak/reflow/cool labels) and starter template values finalized in the plan.

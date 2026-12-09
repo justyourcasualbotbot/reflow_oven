@@ -1,12 +1,26 @@
 # project_plan.md — Reflow Oven Controller (`reflow_oven`)
 
-**Status:** accepted (2026-11-24) · **Amended:** 2026-12-09 (Strategic Pivot — `NUCLEO-F767ZI` active dev board, Interactive Web UI over USB → ESP32 wireless bridge → Dedicated on-oven screen) · **Date:** 2026-11-07 · **Inputs:** `base_tech_spec.md` §9, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md`, `project_understanding.md`, `testing_spec.md`, `git_workflow.md`
+**Status:** accepted (2026-11-24) · **Amended:** 2026-12-09 (`NUCLEO-F767ZI` pivot + Web UI → ESP32 → Screen) & **2026-12-10** (defer Stage 5 H3 mains until post-Phase 5 ESP32 wireless STM32 flashing + add `S5.4` Bench-to-Oven Transfer & Re-Verification Gate) · **Date:** 2026-11-07 · **Inputs:** `base_tech_spec.md` §9, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md`, `project_understanding.md`, `testing_spec.md`, `git_workflow.md`
 
-> **2026-12-09 Strategic Pivot Note (Lead-Directed):**
-> - **Completed work preserved untouched:** Phase 0 (`phase-0`), Phase 1 S1.1 (design + desk review signed 2026-11-25), Phase 1 S1.2 Stages 1–3 breadboard verification (passed prior to STM32F746G-DISCO `U9` 3.3 V short), and Phase 2 software (`P2.S1.T1`, `P2.S2.T1–T2`, `P2.S3.T1–T2`) remain intact — nothing is re-run from Phase 0.
-> - **Immediate next stage (`S2.4`):** Add `NUCLEO-F767ZI` (`STM32F767ZIT6`, same `STM32F7` HAL family) alongside preserved `boards/stm32f746g_disco/` so breadboard Stages 3–4 (`P1.S2.T1`) and live sensing (`P2.S2.T3`) resume immediately without waiting for a display board.
-> - **Re-sequenced roadmap:** `P3` Control + framed `host_link` serial protocol → `P4` Interactive Web UI over USB (prove reflow concept early, no screen) → `P5` ESP32 wireless bridge (cut the USB cord to the Web UI/server) → `P6` Dedicated on-oven screen + SD storage + roles (once concept & wireless path are proven) → `P7` Integration & Release → `P8` Oven-Made PCB.
-> - **Safety & constraint invariants unchanged:** STM32 remains the **sole** real-time thermal control & safety authority (`F1–F5`, hardware `BC547B` pull-down, `K1` 250–300 °C cut-out, `F1` ceramic fuse). Neither the Web UI nor the ESP32 holds safety authority or drives the SSR. Physical abort (`B1` / `PC13`) + status LEDs (`LD1–LD3`) remain on the STM32. Zero Python in project scripts; Gate-1 budgets stay conservative (**≤ 800 KB flash / ≤ 240 KB RAM**) across both F767 and F746 targets.
+> **2026-12-09 / 2026-12-10 Strategic Pivot & Sequencing Notes (Lead-Directed):**
+> - **Completed work preserved untouched:** Phase 0 (`phase-0`), Phase 1 S1.1 (design + desk review signed 2026-11-25), Phase 1 S1.2 Stages 1–4 low-voltage bench checks (`P1.S2.T1`: passed Stages 1–3 on DISCO prior to `U9` short; Stage 4 `N-U4`/`N-U11`/`N-F6` + live `B4`/`B5`/`B6` fault-latch & reset verified on `NUCLEO-F767ZI` 2026-12-10), and Phase 2 `S2.1–S2.4` software/HAL/multi-board work remain intact — nothing is re-run from Phase 0.
+> - **2026-12-10 Bench-to-Oven Sequencing Amendment:** **Stage 5 (`P1.S2.T2`, H3 240 VAC mains & oven modification) is deferred until after Phase 5 ESP32 wireless bridge + wireless STM32 flashing is working**, so the hardware moves from the bench breadboard into the oven enclosure **once** without pulling the controller back out to re-flash via USB ST-Link. Before energizing 240 VAC mains, new Stage **`S5.4`** executes a mandatory **Post-Relocation Low-Voltage Re-Check** (`bench_bringup_workbook.md` §5.0 `R1–R6`) to confirm nothing was loosened or miswired during transfer, then completes Stage 5 (`P1.S2.T2`) and the first supervised wireless oven run.
+> - **Re-sequenced roadmap:** `P3` Control + framed `host_link` serial protocol (bench dummy load) → `P4` Interactive Web UI over USB (bench dummy load, no screen) → `P5` ESP32 wireless bridge + **wireless STM32 flashing** (`S5.1–S5.3` on bench) → **`S5.4` Bench-to-Oven Transfer, Re-Verification (`R1–R6`) & Stage 5 H3 Mains (`P1.S2.T2`)** → `P6` Dedicated on-oven screen (`STM32F746G-DISCO`) + SD storage + roles → `P7` Integration & Release → `P8` Oven-Made PCB.
+> - **Safety & constraint invariants unchanged:** STM32 remains the **sole** real-time thermal control & safety authority (`F1–F5`, hardware `BC547B` pull-down, `K1` 250–300 °C cut-out, `F1` ceramic fuse). Neither the Web UI nor the ESP32 holds safety authority or drives the SSR; wireless STM32 flashing is strictly safety-gated (idle + SSR OFF + LAN auth, and physical service gate if using `NRST`/`BOOT0`). Physical abort (`B1` / `PC13`) + status LEDs (`LD1–LD3`) remain on the STM32. Zero Python in project scripts; Gate-1 budgets stay conservative (**≤ 800 KB flash / ≤ 240 KB RAM**) across both F767 and F746 targets.
+
+### Phase Overview
+
+| Phase | Scope | Current Status |
+|---|---|---|
+| **Phase 0** | Foundations (`$WS_ROOT`, workspace, `ws-error`/`ws-bus`/`ws-hal`, hello VCP) | **COMPLETE (`phase-0`)** |
+| **Phase 1** | Hardware design (`S1.1`) + low-voltage bench (`S1.2` Stages 1–4); Stage 5 H3 (`P1.S2.T2`) deferred to `S5.4` | **S1.1 + Stages 1–4 DONE** · Stage 5 → `S5.4` |
+| **Phase 2** | Sensing & Safety (`S2.1–S2.3`) + `NUCLEO-F767ZI` pivot (`S2.4`) | **COMPLETE** (bench `N-F6`, `B4/B5/B6` verified) |
+| **Phase 3** | Control (`oven_control`, PID, 2 s window) + shared C17 protocol + `host_link` (bench dummy load) | **NEXT** |
+| **Phase 4** | Interactive Web UI + thin local C++23 server over USB (bench dummy load only, no screen) | Planned |
+| **Phase 5** | ESP32 (`ESP-IDF` C/C++) wireless bridge + **wireless STM32 flashing** (`S5.1–S5.3` on bench) + **`S5.4` Bench-to-Oven Transfer, Low-Voltage Re-Check (`R1–R6`) & Stage 5 H3 Mains (`P1.S2.T2`)** | Planned |
+| **Phase 6** | Dedicated on-oven touchscreen (`STM32F746G-DISCO`), SD storage & unified roles | Planned |
+| **Phase 7** | Full-system soak, Gate-4 closeout, real PCB reflow & Release | Planned |
+| **Phase 8** | Oven-made custom PCB & external display connector | Planned |
 
 **Conventions.** Task IDs are `P<phase>.S<stage>.T<task>` (git commit prefixes use them). Each task is a few hours' work with one deliverable. Briefs are **self-contained** (an executor reads only its stage context + task brief — never the specs). Steps are a **floor, not a script**; the implementer fills the rest to industry standards. **Outputs** are the task's exclusive files-touched surface — touching anything else is an escalation. Every task closes through the four gates (build → unit → integration → user test; `testing_spec.md`). Cross-cutting every task: role-aware contract seams (actor fields present now, enforcement only in P6) · hardware gates wherever energy is involved · host-first simulation (host/Web UI mock first; LVGL PC simulator before any panel in P6) · one commit per task via the git sub-agent.
 
@@ -92,7 +106,7 @@
 
 ## Phase 1 — Hardware (breadboard first)
 
-**Gate:** breadboard prototype energised and verified per `hardware_tech_spec.md` §6; oven wiring H3-signed by the lead. **Rule:** nothing here is software; records live in `hardware/`.
+**Gate:** low-voltage breadboard prototype energised and verified per `hardware_tech_spec.md` §6 (`P1.S2.T1` — Stages 1–4 complete on bench as of 2026-12-10); H3 240 VAC oven wiring (`P1.S2.T2` / Stage 5) deferred by lead decision to **`S5.4`** (post-Phase 5 wireless STM32 flashing) with mandatory post-relocation re-checks before mains energising. **Rule:** nothing here is software; records live in `hardware/`.
 
 ### S1.1 Design *(COMPLETE — desk review signed 2026-11-25)*
 
@@ -114,25 +128,25 @@
 - **Outputs:** `hardware/schematics/control_side.*`, `hardware/wiring/breadboard_wiring.md`.
 - **Tests:** ERC clean; wiring doc is text-reviewable pin-to-pin.
 
-### S1.2 Build & verify *(IN PROGRESS — Stages 1–3 passed on DISCO before `U9` 3.3 V short; Stage 3–4 resume on `NUCLEO-F767ZI` via `S2.4`)*
+### S1.2 Build & verify *(Stages 1–4 COMPLETE on bench 2026-12-10; Stage 5 `P1.S2.T2` deferred to `S5.4` post-Phase 5 wireless flashing)*
 
-**P1.S2.T1 — breadboard assembly + staged energising**
-- **Deliverable:** assembled breadboard (power + control side), unpowered checks passed, rails staged-energised with recorded voltages/currents. *(Stages 1–2 Alt Option C buck + Stage 3 SSR driver `F1–F5` already verified in `hardware/safety/bench_bringup_workbook.md`; final Stage 3–4 MCU/MAX31855 verification & sign-off complete on `NUCLEO-F767ZI` in `P2.S4.T3`.)*
-- **Outputs:** `hardware/safety/verification_record_power.md`, wiring updates.
+**P1.S2.T1 — breadboard assembly + staged energising *(BENCH VERIFIED 2026-12-10)***
+- **Deliverable:** assembled breadboard (power + control side), unpowered checks passed, rails staged-energised with recorded voltages/currents. *(Stages 1–2 Alt Option C 5.10 V buck + Stage 3 BC547B SSR driver `F1–F5` verified; Stage 4 `N-U4`/`N-U11`/`N-F6` (`3.3 V` / `CS=3.30 V`) and live fault latch `B4`/`B5`/`B6` verified on `NUCLEO-F767ZI` in `hardware/safety/bench_bringup_workbook.md`.)*
+- **Outputs:** `hardware/safety/bench_bringup_workbook.md`, `hardware/safety/verification_record_power.md`, wiring updates.
 - **Steps:** 1) assemble; 2) continuity/insulation/polarity checks; 3) staged power (current-limited, rails before loads); 4) record measured values.
 - **Tests:** verification record complete per `hardware_tech_spec.md` §6 steps 1–3.
 - **Learn:** first power is always current-limited and observed.
 
-**P1.S2.T2 — oven modification + H3 sign-off**
+**P1.S2.T2 — oven modification + H3 sign-off *(DEFERRED → executed in `S5.4` as `P5.S4.T2` after ESP32 wireless STM32 flashing & post-relocation re-check `P5.S4.T1`)***
 - **Deliverable:** oven wired: fuse, thermal cut-out, SSR in series with the heater, thermocouple in the chamber; H3 verification + written lead sign-off before first mains connection.
 - **Outputs:** `hardware/wiring/oven_wiring.md`, `hardware/safety/hazard_analysis.md` (updated), `hardware/safety/signoff_h3.md`.
-- **Tests:** unpowered checks on the mains side; staged first connection with the disconnect within reach; cut-out proven (heat gun test).
-- **Depends:** P1.S2.T1; to-procure parts received.
+- **Tests:** post-relocation low-voltage re-check (`bench_bringup_workbook.md` §5.0 `R1–R6`), unpowered checks on the mains side; staged first connection with the disconnect within reach; cut-out proven (heat gun test).
+- **Depends:** `P1.S2.T1`, `P5.S3.T1` (ESP32 wireless bridge + wireless STM32 flashing verified on bench), `P5.S4.T1` (post-relocation re-check), and to-procure H3 parts (`F1`, `K1`) received.
 - **Learn:** the disconnect within reach is part of the design.
 
 ---
 
-## Phase 2 — Sensing & Safety *(Software COMPLETE & approved; bench closeout via `S2.4`)*
+## Phase 2 — Sensing & Safety *(COMPLETE — software approved + `S2.4` `NUCLEO-F767ZI` bench sensing/fault latch verified 2026-12-10)*
 
 **Gate:** trustworthy temperature stream on the bench; every F1–F5 trip proven on host and spot-checked on target (`NUCLEO-F767ZI`).
 
@@ -248,9 +262,9 @@
 
 ---
 
-## Phase 4 — Interactive Web UI + Thin Local C++23 Server (USB First, No Screen)
+## Phase 4 — Interactive Web UI + Thin Local C++23 Server (USB First, Bench Dummy Load, No Screen)
 
-**Gate:** lead monitors and controls full dummy-load (and, once `P1.S2.T2` H3 is signed, supervised oven) reflow runs from any browser via the thin local C++23 server over USB; mid-run USB unplug leaves STM32 autonomous under `safety_monitor` + `K1` with `LD3` alert & physical `B1` abort intact.
+**Gate:** lead monitors and controls full **bench dummy-load** reflow runs from any browser via the thin local C++23 server over USB; mid-run USB unplug leaves STM32 autonomous under `safety_monitor` (`F1–F5`) + physical `B1` abort & `LD3` `LINK_LOST` alert intact. *(Live oven runs are intentionally held until after Phase 5 wireless STM32 flashing + `S5.4` bench-to-oven transfer & Stage 5 H3 sign-off.)*
 
 **Ratified Stack (aligned with `lift-lab` & `embedded_system_spec.md` §15.1 — 2026-12-09):**
 - **Spec delta at Phase 4 entry:** bind `cpp23_tech_spec.md`, `web_ui_tech_spec.md`, `typescript_tech_spec.md`, and `system_architecture_spec.md` (using `ws-workspaces-cpp23-web`, zero Python, `localhost` default).
@@ -281,36 +295,36 @@
 
 ### S4.3 Live USB Bench Verification
 
-**P4.S3.T1 — end-to-end USB Web UI verification on `NUCLEO-F767ZI`**
-- **Deliverable:** full dummy-load profile controlled and plotted live in the Web UI through the thin C++23 server over USB; mid-run USB unplug drill proving STM32 continues safely under `safety_monitor` (`F1–F5`) + `K1` with `LD3` `LINK_LOST` alert & physical `B1` abort authoritative; optional first supervised oven run once `P1.S2.T2` H3 is signed.
+**P4.S3.T1 — end-to-end USB Web UI verification on `NUCLEO-F767ZI` (bench dummy load)**
+- **Deliverable:** full bench dummy-load profile controlled and plotted live in the Web UI through the thin C++23 server over USB; mid-run USB unplug drill proving STM32 continues safely under `safety_monitor` (`F1–F5`) with `LD3` `LINK_LOST` alert & physical `B1` abort authoritative. *(Supervised live oven runs wait for Phase 5 wireless STM32 flashing + `S5.4` transfer & Stage 5 H3 sign-off.)*
 - **Outputs:** `hardware/notes/bringup_webui_usb.md`, `docs/test_guide.md` Web UI section.
 - **Tests:** live curve tracking, setpoint override, fault banner clear/reset, USB unplug safety drill.
 - **Depends:** P4.S2.T2, P3.S4.T1.
 
 ---
 
-## Phase 5 — ESP32 Wireless Bridge (`ESP-IDF` C/C++ — Cut the USB Cord Before Dedicated Screen)
+## Phase 5 — ESP32 Wireless Bridge, Wireless STM32 Flashing & Bench-to-Oven Stage 5 Transfer (`ESP-IDF` C/C++)
 
-**Gate:** oven controller runs untethered from the PC; self-contained ESP32 (`ESP-IDF` C/C++) bridges STM32 UART wirelessly over Wi-Fi to the thin C++23 local server using our identical shared C17 protocol lib; Wi-Fi drop or ESP32 power loss never compromises STM32 thermal safety (`safety_monitor` + `K1`); unauthorized LAN clients rejected.
+**Gate:** controller runs untethered on bench dummy load AND supports authenticated, safety-gated wireless STM32 firmware flashing via ESP32-S3 (`ESP-IDF` C/C++); Wi-Fi drop or ESP32 power loss never compromises STM32 thermal safety (`safety_monitor` + `K1`); hardware transfers **once** from bench breadboard into the oven enclosure, passes mandatory post-relocation low-voltage re-checks (`R1–R6`), completes deferred Stage 5 (`P1.S2.T2` H3 sign-off), and passes first supervised wireless oven verification.
 
 ### S5.1 Hardware & Secondary UART Binding
 
-**P5.S1.T1 — ESP32 module selection, dedicated 3.3 V power rail & wiring**
-- **Deliverable:** exact ESP32 module MPN + datasheet added to `$WS_ROOT/ws-docs/` & component catalog; dedicated 3.3 V regulator tapped from the 5 V LM2596 buck rail sized for 350–500 mA Wi-Fi TX bursts (never tap Nucleo's on-board 3.3 V LDO); wiring to Nucleo secondary UART (`USART6` `PG14`/`PG9`, keeping `USART3` ST-Link VCP free for debug console); H1 unpowered & powered rail check.
+**P5.S1.T1 — ESP32-S3 module selection, dedicated 3.3 V power rail & wiring**
+- **Deliverable:** exact ESP32-S3 module MPN (`ESP32-S3-DevKitC-1-N16R8` or selected equivalent) + datasheet added to `$WS_ROOT/ws-docs/` & component catalog; dedicated 3.3 V regulator tapped from the 5 V LM2596 buck rail sized for 350–500 mA Wi-Fi TX bursts (never tap Nucleo's on-board 3.3 V LDO); UART wiring to Nucleo (`USART6` `PG14`/`PG9` for IAP Option A, or `USART3` `PB10`/`PB11` + open-drain `NRST`/service-gated `BOOT0` if selecting `AN3155` ROM bootloader Option B — see `P5.S2.T3`); H1 unpowered & powered rail check.
 - **Outputs:** `hardware/wiring/esp32_bridge_wiring.md`, `hardware/safety/verification_record_esp32.md`, `hardware/bom/` update.
 - **Tests:** 3.3 V rail holds within spec during Wi-Fi TX bursts without drooping Nucleo 5 V or MAX31855 3.3 V rails.
 - **Depends:** P2.S4.T3.
 
 **P5.S1.T2 — STM32 `host_link` secondary-UART binding**
-- **Deliverable:** `host_link` bound to `USART6` (ESP32) with clean non-blocking RX ring and explicit active-link / single-controller arbitration between USB VCP and ESP32 UART; `LINK_LOST` heartbeat timeout event (`LD3` alert; active reflow stays safe under `safety_monitor` + `K1`).
+- **Deliverable:** `host_link` bound to the ESP32 UART with clean non-blocking RX ring and explicit active-link / single-controller arbitration between USB VCP and ESP32 UART; `LINK_LOST` heartbeat timeout event (`LD3` alert; active reflow stays safe under `safety_monitor` + `K1`).
 - **Outputs:** `src/systems/host_link/**`, `boards/nucleo_f767zi/**`, tests.
-- **Tests:** host fake-UART tests verify frame forwarding on `USART6`, link-loss detection, and zero impact on control/safety loop timing.
+- **Tests:** host fake-UART tests verify frame forwarding on the ESP32 UART, link-loss detection, and zero impact on control/safety loop timing.
 - **Depends:** P3.S3.T1, P5.S1.T1.
 
-### S5.2 Self-Contained ESP32 (`ESP-IDF` C/C++) Firmware & Server Wireless Transport
+### S5.2 Self-Contained ESP32 (`ESP-IDF` C/C++) Firmware, Wireless Flashing & Server Transport
 
 **P5.S2.T1 — ESP32 (`ESP-IDF` C/C++) UART ↔ Wi-Fi bridge firmware (zero safety authority)**
-- **Deliverable:** self-contained ESP32 firmware built in C/C++ with containerized **ESP-IDF** (`ws-workspaces/esp32`, explicit toolchain override recorded — zero Python in project scripts) consuming the exact same **shared C17 protocol lib** (`P3.S3.T1`) to relay verbatim frames between STM32 UART and TCP/WebSocket over Wi-Fi, with explicit LAN authentication (shared token/PIN per `embedded_system_spec.md` §15.1 — never unauthenticated LAN heater control) and link heartbeat.
+- **Deliverable:** self-contained ESP32-S3 firmware built in C/C++ with containerized **ESP-IDF** (`ws-workspaces/esp32`, explicit toolchain override recorded — zero Python in project scripts) consuming the exact same **shared C17 protocol lib** (`P3.S3.T1`) to relay verbatim frames between STM32 UART and TCP/WebSocket over Wi-Fi, with explicit LAN authentication (shared token/PIN per `embedded_system_spec.md` §15.1 — never unauthenticated LAN heater control) and link heartbeat.
 - **Outputs:** `esp32_bridge/**`, `docs/esp32_bridge.md`, tests.
 - **Tests:** frame pass-through integrity using shared golden vectors, unauthenticated client rejection, reconnect recovery after AP drop.
 - **Depends:** P5.S1.T1, P3.S3.T1.
@@ -321,13 +335,43 @@
 - **Tests:** mock wireless endpoint Catch2 + Vitest tests for auth failure, mid-run drop + reconnect state resync, and parity with USB transport.
 - **Depends:** P4.S2.T2, P5.S2.T1.
 
-### S5.3 Live Wireless Verification
+**P5.S2.T3 — Safety-gated wireless STM32 flashing via ESP32-S3**
+- **Deliverable:** authenticated wireless firmware update path so the STM32 can be re-flashed in-place inside the oven enclosure without removing the board for USB ST-Link. Must explicitly resolve the STM32F7 `AN2606` constraint (`USART6` `PG14`/`PG9` is **not** an ST ROM bootloader UART) by ratifying one of two designs before coding:
+  - **Option A (Recommended on `NUCLEO-F767ZI`):** small STM32 Flash IAP bootloader (first Flash sector, CRC32-verified image header + rollback/stay-in-boot fallback) speaking over `USART6` (`PG14`/`PG9`), entered **only** when oven is idle (`SSR=OFF`, zero active run) + authenticated command (and optional physical `B1` hold confirm) — zero solder-bridge mods and zero ESP32 boot-glitch reset risk on `NRST`.
+  - **Option B (`AN3155` ST ROM bootloader):** route ESP32 to `USART3` (`PB10`/`PB11`) or `USART1` (`PA9`/`PA10`) + open-drain `NRST` + `BOOT0` **gated by a physical enclosure "Flash Enable" switch/jumper** so ESP32 reboots or stray LAN packets can never reset or reflash the STM32 unasked.
+- **Outputs:** `bootloader/**` (if Option A) or `esp32_bridge/src/stm32_flasher.*`, `docs/wireless_flashing.md`, server/CLI flash trigger, host & on-target tests.
+- **Tests:** corrupted/truncated image rejected cleanly without bricking; flash refused while run is active or unauthenticated; full wireless re-flash + boot-verify round-trip passes on bench `NUCLEO-F767ZI` with ST-Link USB disconnected.
+- **Depends:** P5.S1.T1, P5.S2.T1.
 
-**P5.S3.T1 — untethered wireless bench & oven verification**
-- **Deliverable:** full dummy-load (and H3-signed oven) run controlled wirelessly from the Web UI through the C++23 server + ESP32 with USB unplugged; mid-run Wi-Fi AP drop & ESP32 power-pull safety drills (`safety_monitor` + `K1` + `B1` abort verified); unauthenticated control rejection verified.
+### S5.3 Live Wireless Bench Verification (Dummy Load + Wireless Re-Flash)
+
+**P5.S3.T1 — untethered wireless bench verification & wireless flash sign-off**
+- **Deliverable:** full bench **dummy-load** run controlled wirelessly from the Web UI through the C++23 server + ESP32 with USB completely unplugged; mid-run Wi-Fi AP drop & ESP32 power-pull safety drills (`safety_monitor` + `B1` abort verified); unauthenticated control rejection verified; end-to-end wireless STM32 firmware re-flash verified on bench before moving hardware into the oven.
 - **Outputs:** `hardware/notes/bringup_wireless.md`, Gate-4 wireless rows.
-- **Tests:** wireless ramp/soak/abort, Wi-Fi loss drill, ESP32 power-pull drill, auth rejection.
-- **Depends:** P5.S1.T2, P5.S2.T2, P4.S3.T1.
+- **Tests:** wireless ramp/soak/abort, Wi-Fi loss drill, ESP32 power-pull drill, auth rejection, wireless STM32 re-flash round-trip.
+- **Depends:** P5.S1.T2, P5.S2.T2, P5.S2.T3, P4.S3.T1.
+
+### S5.4 Bench-to-Oven Hardware Transfer, Low-Voltage Re-Verification & Stage 5 H3 Bring-Up
+
+**Goal:** Move the proven electronics from the bench breadboard into the oven enclosure **once** (now that wireless STM32 flashing works), re-verify every critical low-voltage & fail-safe check after relocation so nothing miswired during the move goes unnoticed, and then complete deferred **Stage 5 (`P1.S2.T2`, H3 240 VAC mains)** safely.
+
+**P5.S4.T1 — Bench-to-oven physical transfer & mandatory post-relocation re-check (`J1` UNPLUGGED, SSR AC pins `1`/`2` bare)**
+- **Deliverable:** electronics (12 V PSU / 5 V Alt-C buck / `NUCLEO-F767ZI` / BC547B SSR driver / MAX31855K / ESP32-S3 + dedicated 3.3 V reg) mounted in cool control zone outside oven cavity (`< 45 °C`, `≥ 10 mm` H3/SELV separation); mandatory **`bench_bringup_workbook.md` §5.0 (`R1–R6`)** low-voltage re-verification executed and signed BEFORE any 240 VAC mains wire is attached:
+  - `R1`: unpowered rail short checks (`+12V`, `+5V`, `+3.3V`, MAX31855 `Vin` isolation from `5 V`/`12 V`).
+  - `R2`: `Q1` fail-safe pull-down `R2 ≈ 10 kΩ`, `R1 ≈ 2.2 kΩ`, `Q1.E ↔ GND < 1 Ω`.
+  - `R3`: loaded low-voltage rails (`+5V`, Nucleo `+3.3V`, MAX31855 `Vin`, ESP32 `+3.3V`, all ICs cool).
+  - `R4`: `F1–F5` SSR hold-off (RESET, idle, disconnected `PF12`) + active drive saturation + instant OFF.
+  - `R5`: live MAX31855 `B1–B5` over Wi-Fi Web UI (room temp, warm pinch, open-TC trip holds `ssr=OFF` + `LD3` red ON, reconnect latch invariant).
+  - `R6`: in-enclosure wireless STM32 re-flash round-trip & physical `B1` abort check.
+- **Outputs:** `hardware/safety/bench_bringup_workbook.md` (§5.0 `R1–R6` completed), `hardware/notes/transfer_recheck.md`.
+- **Tests:** `R1–R6` ALL PASS before touching H3 mains wiring.
+- **Depends:** P5.S3.T1.
+
+**P5.S4.T2 — Stage 5 H3 240 VAC oven modification, written H3 sign-off & first supervised wireless oven run (completes deferred `P1.S2.T2`)**
+- **Deliverable:** execute `hardware/safety/bench_bringup_workbook.md` §5.1–§5.5 (`F1` ceramic fuse + IP2X holder, `K1` 250–300 °C thermal cut-out heat-gun proof, `D2410PG` heatsink torque, `PE < 0.1 Ω`, ≥ 10 mm separation, written lead sign-off in `hardware/safety/signoff_h3.md`), then run a first low-temperature supervised wireless oven verification test (e.g., 100 °C soak + abort drill) with mains disconnect within arm's reach.
+- **Outputs:** `hardware/wiring/oven_wiring.md`, `hardware/safety/signoff_h3.md` (signed), `hardware/safety/bench_bringup_workbook.md` (§5.1–§5.5 signed), `hardware/notes/bringup_oven_wireless.md`.
+- **Tests:** `K1` heat-gun proof, `H3-U1..U10` unpowered mains checks, written H3 lead sign-off, supervised low-temp oven ramp + `B1`/Web UI abort + `F1` open-TC hold-off.
+- **Depends:** P5.S4.T1; `F1` & `K1` received.
 
 ---
 
@@ -395,7 +439,7 @@
 
 **P7.S3.T1 — oven runs & release:** full reflow profile with a real test board (lead present, H3 gates passed), `hardware/notes/as_built.md`, run logs, `phase-7` tag, worklog closed.
 - **Outputs:** `hardware/notes/as_built.md`, run logs, `phase-7` tag.
-- **Depends:** all of P0–P6 and `P1.S2.T2`.
+- **Depends:** all of P0–P6 and `S5.4` (`P5.S4.T1` transfer re-check + `P5.S4.T2` / `P1.S2.T2` H3 sign-off).
 
 ---
 

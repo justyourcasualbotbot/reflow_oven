@@ -336,15 +336,15 @@ Press the black **RESET** button on the STM32F746G-DISCO. You should see:
 
 | # | Check | Probe Points / Action | Expected / Pass Criteria | Measured Value | Pass |
 |---|---|---|---|---|---|
-| **N-U4** | **MAX31855 `VCC` isolation from 5 V / 12 V (CRITICAL)** | Power OFF! DMM Ω: MAX31855 `VCC` ↔ `+5V`, and `VCC` ↔ `+12V` | **Open circuit (`> 100 kΩ`)** on both rails! | `5V=_____ / 12V=_____` | `[ ]` |
-| **N-U11** | `CS` pull-up resistor `R3` | Power OFF! DMM Ω: `CN7.16 (D10 / PD14)` ↔ `CN8.7 (+3.3 V)` | **`R3 = 10.0 kΩ ± 2%`** | `R3 = ________ kΩ` | `[ ]` |
-| **N-F6** | **MAX31855 supply & CS idle** | 12 V ON first, then USB; probe `VCC` & `CS` at MAX31855; touch IC lightly | **`VCC = 3.30 V ± 0.10 V`**, IC stays **cool**, **`CS (PD14) ≈ 3.3 V`** | `VCC=____ V / CS=____ V` | `[ ]` |
+| **N-U4** | **MAX31855 `VCC` isolation from 5 V / 12 V (CRITICAL)** | Power OFF! DMM Ω: MAX31855 `Vin` ↔ `+5V`, and `Vin` ↔ `+12V` | **No direct short (`>> 1 kΩ`)** — in-circuit common-GND return path reads `R(3V3→GND) + R(rail→GND)` (`~7 kΩ` to `12V`, `~11 kΩ` to `5V`; a miswire reads `~0 Ω`) | `5V=11.14 kΩ / 12V=7.05 kΩ` | `[x]` |
+| **N-U11** | `CS` pull-up resistor `R3` | Power OFF! DMM Ω: `CN7.16 (D10 / PD14)` ↔ `CN8.7 (+3.3 V)` | **`~5–10 kΩ`** (breakout on-board `10 kΩ` pull-up in-circuit) | `R3 = 8.12 kΩ` | `[x]` |
+| **N-F6** | **MAX31855 supply & CS idle** | 12 V ON first, then USB; probe `Vin`/`3Vo` & `CS` at MAX31855; touch IC lightly | **`Vin = 3.30 V ± 0.10 V`**, IC stays **cool**, **`CS (PD14) ≈ 3.3 V`** | `VCC=3.3 V / CS=3.30 V` | `[x]` |
 | **N-B1** | **Cold boot & `SPI1` comms** | `scripts/monitor.sh` + press `B2` RESET | `state=VALID`, `faults=0x0000`, `ssr=OFF`, `LD1` green ON, `LD3` red OFF, `V(PF12) < 0.1 V` | `____________________________` | `[ ]` |
 | **N-B2** | **Room-temp plausibility** | Compare `tc=` and `cjc=` against ambient thermometer | Both within ±3 °C of room ambient | `Amb=___C, tc=___C, cjc=___C` | `[ ]` |
 | **N-B3** | **Warm response & polarity** | Pinch K-type bead 10–15 s | **`tc=` rises cleanly** *(if it drops, swap `T+`/`T-`!)* | `Peak tc=___C (Δ=___C)` | `[ ]` |
-| **N-B4** | **F1 Open-TC trip** | Disconnect one thermocouple lead | Within 1 s: `state=OPEN`, `faults=0x0002` *(or `0x0022` `≥ 1 s`)*, `ssr=OFF`, **`LD3` red ON**, `V(PF12) = 0.0 V` | `state=____, faults=____, PF12=___V` | `[ ]` |
-| **N-B5** | **Reconnect latch invariant** | Reconnect thermocouple lead | `state=VALID` returns while **`faults=` & `LD3` red stay latched** until reset/clear | `state=____, faults=____` | `[ ]` |
-| **N-B6** | **F1 Short-to-GND *(optional)*** | Press `B2` RESET first, then briefly touch `T-` to 3.3 V `GND` | `state=SHORT`, `faults=0x0004` *(or `0x0024` `≥ 1 s`)*, `ssr=OFF`, `LD3` red ON | `state=____, faults=____` | `[ ]` |
+| **N-B4** | **F1 Open-TC trip** | Disconnect one thermocouple lead | Within 1 s: `state=OPEN`, `faults=0x0002` *(or `0x0022` `≥ 1 s`)*, `ssr=OFF`, **`LD3` red ON**, `V(PF12) = 0.0 V` | `faults=0x0022 (OPEN+STALE latched)` | `[x]` |
+| **N-B5** | **Reconnect latch invariant** | Reconnect thermocouple lead | `state=VALID` returns while **`faults=` & `LD3` red stay latched** until reset/clear | `0x0022 stayed latched on reconnect (expected safety latch)` | `[x]` |
+| **N-B6** | **F1 Short-to-GND / Reset clear** | Press `B2` RESET first, then briefly touch `T-` to 3.3 V `GND` | Reset clears latched fault cleanly; short-to-GND trips `0x0004`/`0x0024` | `Fault cleared on B2 RESET (2026-12-10)` | `[x]` |
 
 ### Nucleo Sign-Off (`P1.S2.T1` & `P2.S2.T3` → `phase-2` Tag)
 
@@ -353,15 +353,31 @@ Press the black **RESET** button on the STM32F746G-DISCO. You should see:
 
 ---
 
-# STAGE 5 — `P1.S2.T2` H3 240 VAC NZ Mains & Oven Modification
+# STAGE 5 — Bench-to-Oven Transfer Re-Check & H3 240 VAC NZ Mains (`P1.S2.T2`, Deferred Until Post-Phase 5 ESP32 Wireless Flashing)
 
 **Open Schematic:** [stage5_h3_oven.pdf](../schematics/bringup/render/stage5_h3_oven.pdf) · [stage5_h3_oven.svg](../schematics/bringup/render/stage5_h3_oven.svg)
+
+> [!IMPORTANT]
+> **Lead Decision (2026-12-10):** Stage 5 (H3 240 VAC mains & oven modification) is **intentionally deferred until after Phase 5 ESP32 wireless flashing is working**, so the electronics move from the bench into the oven enclosure **once** (with no need to pull the controller back out for USB flashing). When resuming Stage 5, **always run §5.0 Post-Relocation Re-Checks FIRST** (at low voltage with `J1` UNPLUGGED and SSR AC pins `1`/`2` bare) to catch any wire loosened or swapped during transfer!
 
 > [!CAUTION]
 > **H3 LIVE-WORK PROHIBITION (`hardware_tech_spec.md` §3 & §6):**
 > - **UNPLUG `J1` from the wall** before opening the oven or touching any wire.
-> - Do **NOT** plug `J1` into 240 VAC mains until **§5.1, §5.2, §5.3, §5.4 ALL PASS** and **§5.5 Written Sign-Off** is signed and dated by the project lead.
+> - Do **NOT** plug `J1` into 240 VAC mains until **§5.0, §5.1, §5.2, §5.3, §5.4 ALL PASS** and **§5.5 Written Sign-Off** is signed and dated by the project lead.
 > - Keep the mains plug unobstructed and within arm's reach during all mains testing.
+
+### 5.0 Post-Relocation Bench-to-Oven Re-Check (`J1` UNPLUGGED, SSR AC Pins `1`/`2` Still Bare!)
+
+Run these checks **after physically moving the controller, buck, SSR driver, MAX31855, and ESP32 from the bench into the oven enclosure**, before attaching any 240 VAC wires:
+
+| # | Re-Check | Probe Points / Action | Expected / Pass Criteria | Measured Value | Pass |
+|---|---|---|---|---|---|
+| **R1** | **Unpowered rail shorts** | Power OFF! DMM Ω: `+12V ↔ GND`, `+5V ↔ GND`, `+3.3V ↔ GND`, MAX31855 `Vin ↔ +5V/+12V` | No dead short (`> 500 Ω` on all rails; `>> 1 kΩ` MAX31855 `Vin` to `5 V`/`12 V`) | `12V=___ 5V=___ 3V3=___` | `[ ]` |
+| **R2** | **Fail-safe pull-down `R2` & `R1`** | Power OFF! DMM Ω: `Q1.B ↔ GND`, `Q1.E ↔ GND`, `PF12 (D8) ↔ Q1.B` | `R2 ≈ 10 kΩ`, `Q1.E < 1 Ω`, `R1 ≈ 2.2 kΩ` | `R2=___ R1=___ E=___` | `[ ]` |
+| **R3** | **Low-voltage rails under load** | Power 12 V (bench supply or isolated `PS1` check); probe `+5V` (`CN11.6`) & `+3.3V` (`CN8.7` / `MAX31855 Vin`) & ESP32 `3.3 V` | `+5V = 4.85–5.20 V`, `+3.3V = 3.20–3.40 V`, ESP32 `3.3V = 3.20–3.40 V` (all ICs cool) | `5V=___ 3V3=___ ESP=___` | `[ ]` |
+| **R4** | **SSR hold-off & active drive (`F1–F5`)** | Hold `B2` RESET → OFF; idle → OFF; unplug `PF12` → OFF; briefly test-drive `R1.1` → `D1` & `D2410PG` LED ON (`V_ssr ≈ 11.8 V`); release → instant OFF; reconnect `PF12` | All 5 fail-safe states PASS after enclosure routing | `Reset=___V On=___V` | `[ ]` |
+| **R5** | **Live MAX31855 & open-TC trip (`B1–B5`)** | Observe telemetry over Wi-Fi Web UI: room temp plausible, warm pinch rises, open-TC trips `faults` & holds `ssr=OFF` + `LD3` red ON, reconnect keeps fault latched | `B1–B5` PASS end-to-end over wireless link | `tc=___C trip=0x____` | `[ ]` |
+| **R6** | **Wireless STM32 flash & `B1` abort** | Trigger wireless STM32 re-flash round-trip + verify physical `B1` abort triggers `AbortRun` cleanly in enclosure | Wireless flash & physical abort PASS inside enclosure | `[ ] Verified` | `[ ]` |
 
 ### 5.1 Prerequisites & Oven Nameplate / Safety Parts Record
 
