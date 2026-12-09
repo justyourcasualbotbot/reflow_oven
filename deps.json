@@ -16,7 +16,7 @@
       "ws-hal-stm32f7-embedded-c": {
         "type": "git",
         "url": "https://github.com/ws-base-libs/ws-hal-stm32f7-embedded-c",
-        "ref": "v0.2.0"
+        "ref": "v0.3.0"
       },
       "CMSIS_6": {
         "type": "git",
