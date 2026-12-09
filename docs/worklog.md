@@ -225,3 +225,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/project_plan.md
 - commit: main
 - notes: lead decided to keep electronics on the bench through Phases 3–5 and defer Stage 5 (P1.S2.T2 H3 240 VAC oven install) until ESP32-S3 wireless STM32 flashing (P5.S2.T3, noting STM32F7 AN2606 USART6 constraint with Flash IAP Option A vs gated AN3155 Option B) is working, so the hardware moves into the oven enclosure once; added Stage S5.4 (P5.S4.T1 mandatory post-relocation low-voltage re-check R1–R6 in bench_bringup_workbook.md §5.0 + P5.S4.T2 deferred Stage 5 H3 sign-off & first supervised wireless oven run) across project_plan.md, project_understanding.md, and bench_bringup_workbook.md. Ready to begin Phase 3 (P3.S1.T1).
+
+## Phase 2 Gate Closeout (`phase-2` tag) — Lead sign-off on `P1.S2.T1` (low-voltage bench) & `P2.S2.T3`
+- date: 2026-12-10
+- outcome: done
+- tests: lead verified B1–B3 (room-temp TC/CJC plausible, board/IC cool, touching IC rises CJC, pinching probe rises TC) alongside previously verified N-U4/N-U11/N-F6/B4/B5/B6 and signed off P1.S2.T1 & P2.S2.T3
+- handoff: docs/gates/phase_2_gate.md
+- commit: phase-2 (annotated tag)
+- notes: recorded lead sign-offs in hardware/notes/bringup_sensing.md and hardware/safety/bench_bringup_workbook.md, refreshed docs/gates/phase_2_gate.md, and cut annotated tag `phase-2`. Proceeding immediately into Phase 3 Stage 1 (P3.S1.T1).

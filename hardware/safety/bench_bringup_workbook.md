@@ -339,17 +339,17 @@ Press the black **RESET** button on the STM32F746G-DISCO. You should see:
 | **N-U4** | **MAX31855 `VCC` isolation from 5 V / 12 V (CRITICAL)** | Power OFF! DMM Ω: MAX31855 `Vin` ↔ `+5V`, and `Vin` ↔ `+12V` | **No direct short (`>> 1 kΩ`)** — in-circuit common-GND return path reads `R(3V3→GND) + R(rail→GND)` (`~7 kΩ` to `12V`, `~11 kΩ` to `5V`; a miswire reads `~0 Ω`) | `5V=11.14 kΩ / 12V=7.05 kΩ` | `[x]` |
 | **N-U11** | `CS` pull-up resistor `R3` | Power OFF! DMM Ω: `CN7.16 (D10 / PD14)` ↔ `CN8.7 (+3.3 V)` | **`~5–10 kΩ`** (breakout on-board `10 kΩ` pull-up in-circuit) | `R3 = 8.12 kΩ` | `[x]` |
 | **N-F6** | **MAX31855 supply & CS idle** | 12 V ON first, then USB; probe `Vin`/`3Vo` & `CS` at MAX31855; touch IC lightly | **`Vin = 3.30 V ± 0.10 V`**, IC stays **cool**, **`CS (PD14) ≈ 3.3 V`** | `VCC=3.3 V / CS=3.30 V` | `[x]` |
-| **N-B1** | **Cold boot & `SPI1` comms** | `scripts/monitor.sh` + press `B2` RESET | `state=VALID`, `faults=0x0000`, `ssr=OFF`, `LD1` green ON, `LD3` red OFF, `V(PF12) < 0.1 V` | `____________________________` | `[ ]` |
-| **N-B2** | **Room-temp plausibility** | Compare `tc=` and `cjc=` against ambient thermometer | Both within ±3 °C of room ambient | `Amb=___C, tc=___C, cjc=___C` | `[ ]` |
-| **N-B3** | **Warm response & polarity** | Pinch K-type bead 10–15 s | **`tc=` rises cleanly** *(if it drops, swap `T+`/`T-`!)* | `Peak tc=___C (Δ=___C)` | `[ ]` |
+| **N-B1** | **Cold boot & `SPI1` comms** | `scripts/monitor.sh` + press `B2` RESET | `state=VALID`, `faults=0x0000`, `ssr=OFF`, `LD1` green ON, `LD3` red OFF, `V(PF12) < 0.1 V` | `Observed VALID, ssr=OFF, board/IC cool (2026-12-10)` | `[x]` |
+| **N-B2** | **Room-temp plausibility** | Compare `tc=` and `cjc=` against ambient thermometer | Both within ±3 °C of room ambient | `Close to room temp; touching MAX31855 IC rises cjc (2026-12-10)` | `[x]` |
+| **N-B3** | **Warm response & polarity** | Pinch K-type bead 10–15 s | **`tc=` rises cleanly** *(if it drops, swap `T+`/`T-`!)* | `Pinching probe increases tc — polarity verified (2026-12-10)` | `[x]` |
 | **N-B4** | **F1 Open-TC trip** | Disconnect one thermocouple lead | Within 1 s: `state=OPEN`, `faults=0x0002` *(or `0x0022` `≥ 1 s`)*, `ssr=OFF`, **`LD3` red ON**, `V(PF12) = 0.0 V` | `faults=0x0022 (OPEN+STALE latched)` | `[x]` |
 | **N-B5** | **Reconnect latch invariant** | Reconnect thermocouple lead | `state=VALID` returns while **`faults=` & `LD3` red stay latched** until reset/clear | `0x0022 stayed latched on reconnect (expected safety latch)` | `[x]` |
 | **N-B6** | **F1 Short-to-GND / Reset clear** | Press `B2` RESET first, then briefly touch `T-` to 3.3 V `GND` | Reset clears latched fault cleanly; short-to-GND trips `0x0004`/`0x0024` | `Fault cleared on B2 RESET (2026-12-10)` | `[x]` |
 
 ### Nucleo Sign-Off (`P1.S2.T1` & `P2.S2.T3` → `phase-2` Tag)
 
-- **`P1.S2.T1` Verified by (Project Lead):** `__________________________` · **Date:** `____-__-__` · **Result:** `[ ] PASS — READY FOR P1.S2.T2` / `[ ] HOLD`
-- **`P2.S2.T3` Verified by (Project Lead):** `__________________________` · **Date:** `____-__-__` · **Result:** `[ ] PASS — READY FOR phase-2 TAG` / `[ ] HOLD`
+- **`P1.S2.T1` Verified by (Project Lead):** `Project Lead (approved in thread)` · **Date:** `2026-12-10` · **Result:** `[x] PASS — READY FOR PHASE 3 (Stage 5 deferred to S5.4)` / `[ ] HOLD`
+- **`P2.S2.T3` Verified by (Project Lead):** `Project Lead (approved in thread)` · **Date:** `2026-12-10` · **Result:** `[x] PASS — READY FOR phase-2 TAG` / `[ ] HOLD`
 
 ---
 
