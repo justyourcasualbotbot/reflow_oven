@@ -4,7 +4,7 @@
 
 ## 1. Roles
 
-- **The main agent plans and reviews.** It edits `project_plan.md` and `worklog.md` and runs doc-creation/review loops — it **never writes project code** (base §11).
+- **The main agent plans and reviews.** It edits `project_plan.md` and `worklog.md` and runs doc-creation/review loops — larger implementation tasks are delegated to sub-agents, while small inline edits and review fixes are allowed directly when a handoff costs more than the task *(lead amendment, 2026-12-25)*.
 - **Sub-agents execute self-contained briefs.** An executor's entire prompt is its stage brief + task brief (`project_plan.md`); executors **read none of the specs** (base §9). Each executor self-verifies before handoff.
 - **One dedicated git sub-agent is the sole writer to history** (`git_workflow.md` §5). No other agent runs git write commands.
 

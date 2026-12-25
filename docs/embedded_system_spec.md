@@ -1,33 +1,36 @@
 # embedded_system_spec.md — Technical Specification (Embedded Systems Architecture)
 
-This document specifies the architecture of firmware that runs **on an embedded target** — an MCU or SoC image with real hardware on the other side of its peripherals. It is an **architecture spec** of the layered set: it shapes the system, and it binds to the language spec its project is written in (the default pairing is `embedded_c_tech_spec.md`). It is read **alongside** `base_tech_spec.md` and the language spec — never instead of either.
+This document specifies the architecture of firmware that runs **on an embedded target** — an MCU or SoC image with real hardware on the other side of its peripherals. It is an **architecture spec** of the layered set: it shapes the system, and it binds to the language spec its project is written in (peer firmware language specs: `embedded_c_tech_spec.md` for C17, `embedded_cpp20_tech_spec.md` for Embedded C++20). It is read **alongside** `base_tech_spec.md` and the language spec — never instead of either.
 
-This document is **domain-free but hardware-aware**. It mandates shapes, contracts, and workflow for firmware; it never names a product feature. It does know about the realities firmware cannot abstract away: interrupts, fixed memory, real hardware parts, flash, and a toolchain that flashes a board. Where a rule is already stated in `base_tech_spec.md`, this document **realizes** it in firmware and says which base section it realizes — it never restates the rule. Code blocks are neutral examples or pseudocode; the names and shapes they introduce are normative. Concrete realizations — headers, types, build files, command lines — live in the language spec (Embedded C: `embedded_c_tech_spec.md`).
+This document is **domain-free but hardware-aware**. It mandates shapes, contracts, and workflow for firmware; it never names a product feature. It does know about the realities firmware cannot abstract away: interrupts, fixed memory, real hardware parts, flash, and a toolchain that flashes a board. Where a rule is already stated in `base_tech_spec.md`, this document **realizes** it in firmware and says which base section it realizes — it never restates the rule. Code blocks are neutral examples or pseudocode; the names and shapes they introduce are normative. Concrete realizations — headers, types, build files, command lines — live in the active `1b` language spec (`embedded_c_tech_spec.md` or `embedded_cpp20_tech_spec.md`).
 
-**Sibling of `system_architecture_spec.md`, not a replacement for it.** The two documents are peers at the architecture layer. A project matches the spec that fits the surface: firmware images match this document; host-side services, desktop tools, and other process-based software match `system_architecture_spec.md`. **Applicability:** when a project contains no embedded firmware, this document is ignored in its entirety. A product with both sides carries both specs — each governs its own side, and the link between the two bus segments is an ordinary transport at the boundary. The vocabulary of systems, events, commands, and policies is shared between the two specs on purpose, **and this document — alongside `base_tech_spec.md` and the language spec — is self-contained for firmware-only projects**: it never depends on `system_architecture_spec.md` being present in the set. Where the layers appear to conflict with `base_tech_spec.md`, the base stands (base preamble).
+**Sibling of `system_architecture_spec.md`, not a replacement for it.** The two documents are peers at the architecture layer. A project matches the spec that fits the surface: firmware images match this document; host-side services, desktop tools, and other process-based software match `system_architecture_spec.md`. **Applicability:** when a project contains no embedded firmware, this document is ignored in its entirety. A product with both sides carries both specs — each governs its own side, and the link between the two bus segments is an ordinary transport at the boundary. The vocabulary of systems, events, commands, and policies is shared between the two specs on purpose, **and this document — alongside `base_tech_spec.md` and the language spec — is self-contained for firmware-only projects**: it never depends on `system_architecture_spec.md` being present in the set. Where the layers appear to conflict with `base_tech_spec.md`, the base stands (`base_tech_spec.md` preamble).
 
 ## 0. Document Map
 
-All planning artefacts live under `docs/` relative to the project root (paths are project-root-relative; absolute paths are forbidden — base §3). The set assembles **base → language spec(s) → architecture** before any per-project doc begins (base §1–§2). For a firmware project the assembled set is:
+All planning artefacts live under `docs/` relative to the project root (paths are project-root-relative; absolute paths are forbidden — `base_tech_spec.md` §3). The set assembles **base → language spec(s) → architecture** before any per-project doc begins (`base_tech_spec.md` §1–§2). For a firmware project the assembled set is:
 
 | # | Document | Path | Scope | Created |
 |---|---|---|---|---|
-| 1a | base_tech_spec.md | `docs/base_tech_spec.md` | Language-agnostic shared ideas — in every set | Once, reused; mandated in every set |
-| 1b | language spec(s) | `docs/<language>_tech_spec.md` | One per language the firmware is written in; the default is `embedded_c_tech_spec.md` (Embedded C / CMake). A project with host-side C++ may also carry `cpp23_tech_spec.md` for that side | Once per language, reused |
-| 1c | embedded_system_spec.md (this doc) | `docs/embedded_system_spec.md` | Universal embedded architecture — components, systems, communication, RTOS policy, HAL strategy, workspaces | Once, reused across firmware projects |
-| 2 | project_understanding.md | `docs/project_understanding.md` | Project idea, systems and contracts, **hardware component catalog**, per-system execution/serialization decisions, accepted stack, middleware decisions, workspace answers, error catalog, mechanism adoption table (§0.1) | Per project |
-| 3 | testing_spec.md | `docs/testing_spec.md` | When, how, what to verify; host/on-target split; CI gates | Per project |
-| 4 | git_workflow.md | `docs/git_workflow.md` | Project's git/GitHub conventions | Per project, required when agents are used |
-| 5 | project_plan.md | `docs/project_plan.md` | Phased plan — Phase → Stage → Task with self-contained briefs (base §9) | Per project |
-| 6 | agent_workflow.md | `docs/agent_workflow.md` | Agent operating rules (§17) | Per project when agents are used |
-| 7 | worklog.md | `docs/worklog.md` | Append-only execution log, one entry per Task ID | Per project |
+| 1a | `base_tech_spec.md` | `docs/base_tech_spec.md` | Language-agnostic shared ideas — in every set | Once, reused; mandated in every set |
+| 1b | language spec(s) | `docs/<language>_tech_spec.md` | One per language the firmware is written in: `embedded_c_tech_spec.md` (Embedded C17 / CMake) and/or `embedded_cpp20_tech_spec.md` (Embedded C++20 / CMake). A project with host-side C++ may also carry `cpp23_tech_spec.md` for that side | Once per language, reused |
+| 1c | `embedded_system_spec.md` (this doc) | `docs/embedded_system_spec.md` | Universal embedded architecture — components, systems, communication, RTOS policy, HAL strategy, workspaces | Once, reused across firmware projects |
+| 1c | peer architecture specs & companions (e.g. `hardware_tech_spec.md` when custom hardware is present; `system_architecture_spec.md` / `web_ui_tech_spec.md` for host/browser surfaces) | `docs/…` | Matched per project surface (language-unbound hardware safety/design lives under `hardware/` when `hardware_tech_spec.md` is matched) | Once, reused |
+| 2 | `project_understanding.md` | `docs/project_understanding.md` | Project idea, systems and contracts, **hardware component catalog**, per-system execution/serialization decisions, accepted stack, middleware decisions, workspace answers, error catalog, mechanism adoption table (§0.1) | Per project |
+| 3 | `testing_spec.md` | `docs/testing_spec.md` | When, how, what to verify; host/on-target split; CI gates | Per project |
+| 4 | `git_workflow.md` | `docs/git_workflow.md` | Project's git/GitHub conventions | Per project, required when agents are used |
+| 5 | `project_plan.md` | `docs/project_plan.md` | Phased plan — Phase → Stage → Task with self-contained briefs (`base_tech_spec.md` §9) | Per project |
+| 6 | `agent_workflow.md` | `docs/agent_workflow.md` | Agent operating rules (§17) | Per project when agents are used |
+| 7 | `worklog.md` | `docs/worklog.md` | Append-only execution log, one entry per Task ID | Per project |
 
-Component documents (datasheets, reference manuals, errata sheets) live in the shared docs store under **`$WS_ROOT/ws-docs/`** and are tracked by reference from the project catalog — never copied into the project repository (base §3, §4 below). The project's connection-level pin/port map lives at **`hardware/wiring/pin_map.md`** (§4). Optional artefacts (component comparison tables, research notes, the spec-selection record) may join `docs/` outside the numbered set (base §1).
+**Active `1b` language spec mapping.** Where illustrative examples or cross-references below cite `embedded_c_tech_spec.md` or C spellings (`ws_app_start()`, `k_<periph>_cfg`, `.h`), they map 1:1 to the project's active `1b` firmware language spec (e.g. `embedded_cpp20_tech_spec.md` with `ws::app::start()`, `k<Periph>Cfg`, `.hpp` for Embedded C++20 projects).
+
+The spec-set assembly leaves a **selection record** at **`docs/spec_selection.md`** — which specs were matched, why, what was rejected, plus the planning-time reuse / extend / create inventory from `$WS_ROOT` and the live GitHub orgs (§14) — that seeds doc 2 (`base_tech_spec.md` §1 & §8). Component documents (datasheets, reference manuals, errata sheets) live in the shared docs store under **`$WS_ROOT/ws-docs/`** and are tracked by reference from the project catalog — never copied into the project repository (`base_tech_spec.md` §3, §4 below). The project's connection-level pin/port map lives at **`hardware/wiring/pin_map.md`** (§4). Other optional artefacts (component comparison tables, research notes) may join `docs/` outside the numbered set (`base_tech_spec.md` §1).
 
 **What the project understanding answers — the embedded checklist.** Every "recorded in the project understanding" statement in this spec resolves to this list:
 
 - The project idea, scope, and features — and the systems needed, their responsibilities, and their data contracts.
-- The **accepted stack** and its recorded objections (base §2 stack acceptance).
+- The **accepted stack** and its recorded objections (`base_tech_spec.md` §2 stack acceptance).
 - The **hardware component catalog** (§4): every selected part, its role, interface, criticality, why it was chosen, what was compared against it, and which documents in the shared docs store (`$WS_ROOT/ws-docs/`) cover it.
 - The **mechanism adoption table** (§1): which of this spec's scalable mechanisms the project adopts, and the lean alternative it accepts for the rest.
 - Per-system execution decisions (§5, §12): dispatch context, queue depth, overflow policy, priority, period/deadline where timed; whether payloads ever cross a link (§5).
@@ -36,11 +39,12 @@ Component documents (datasheets, reference manuals, errata sheets) live in the s
 - The workspace answers (§15): which provider workspace builds this project, its canonical command set, and how hardware is attached for flashing, debugging, and monitoring.
 - The **simulation scope** (§16.1): which system designs are simulated on a host machine before porting, which are accepted exceptions — graphics is always in scope — and which simulators the project wraps.
 - The **debug/observability answers** (§15.1): the device pack (register map, probe/flash setup, awareness adapters) and the access level — localhost, tunnel, or authenticated.
-- The toolchain answers — the language spec's planning-time questions, which become the project's canonical command set (Embedded C: `embedded_c_tech_spec.md` §14).
+- The toolchain answers — the active language spec's planning-time questions, which become the project's canonical command set (`embedded_c_tech_spec.md` §14 / `embedded_cpp20_tech_spec.md` §14).
 - The error-code catalog — every code, its meaning, its typical recovery (§11).
-- The library decisions: third-party catalog, constraints register, base library catalog (create or reuse), branch-ref register (base §8).
+- The library decisions: the ratified planning reuse / extend / create inventory from `docs/spec_selection.md` (§14), third-party catalog, constraints register, base/HAL library catalog, authoritative manifest map, and branch-ref register (`base_tech_spec.md` §8).
 - Where a user surface exists: its behavior contracts and the Tier-2 config whitelist (§8).
-- The phased-plan table rows the plan decomposes (base §9).
+- Where the product controls hazardous energy through unmodified off-the-shelf hardware (without custom hardware): its hazard mitigations and fail-safe rules (`base_tech_spec.md` §13, §16).
+- The phased-plan table rows the plan decomposes (`base_tech_spec.md` §9).
 
 ### 0.1 Planning relevance — what each project actually carries
 
@@ -52,12 +56,12 @@ Two layers of this spec have different statuses, and planning must treat them di
 
 **The skeleton — mandatory in every firmware project, of any size.** These are the base's rules realized on the target, and they are what keeps even a small firmware from becoming unmaintainable:
 
-- Layering and the public/internal split (base §4, §6): user code touches the public contract only; hardware is reached through base libs, never around them.
-- Errors are values (base §4): fallible operations return typed error values with traceable context; no silent failure.
-- Configuration ownership (base §7): the owning system owns its config contract; fail loud, never ignore.
-- Library strategy and manifest discipline (base §8): every dependency pinned in `deps.json`; reuse before create.
-- Testing and the four gates (base §9, §13): build → unit → integration → user test; every task declares its minimum tests.
-- The plan's pinning discipline (base §9): self-contained briefs, disjoint file surfaces, steps as a floor.
+- Layering and the public/internal split (`base_tech_spec.md` §4, §6): user code touches the public contract only; hardware is reached through base libs, never around them.
+- Errors are values (`base_tech_spec.md` §4): fallible operations return typed error values with traceable context; no silent failure.
+- Configuration ownership (`base_tech_spec.md` §7): the owning system owns its config contract; fail loud, never ignore.
+- Library strategy and manifest discipline (`base_tech_spec.md` §8): one authoritative manifest per dependency (`deps.json` + `$WS_ROOT/ws-libs/` for C/C++ firmware; native lockfile-backed manifests + `$WS_ROOT/ws-cache/` for any companion managed-ecosystem surfaces, indexed in root `deps.json` without duplicating pins); live GitHub org + `$WS_ROOT` inventory before creating base libs.
+- Testing and the four gates (`base_tech_spec.md` §9, §13): build → unit → integration → user test; every task declares its minimum tests.
+- The plan's pinning discipline (`base_tech_spec.md` §9): self-contained briefs, disjoint file surfaces, steps as a floor.
 
 **The scalable mechanisms — adopted only when their trigger fires.** Each mechanism below has a cost (complexity, flash, RAM, planning surface) and a trigger. The project adopts a mechanism only when the trigger is met, and records the adoption or the accepted lean alternative in the understanding's **mechanism adoption table**.
 
@@ -75,7 +79,7 @@ Two layers of this spec have different statuses, and planning must treat them di
 | File system (§13) | Named, persistent, user-visible files are needed | A raw flash region with a record store |
 | Logging system with bounded history | Diagnostics must survive after the event (field units, lab units) | Live console output only |
 
-**How the calibration lands in the plan.** A lean project may collapse phases, merge stages into single tasks, and write short briefs — but never drops the skeleton: the four gates still close, briefs stay self-contained, file surfaces stay disjoint. A complex project may not under-decompose: if a stage's brief cannot fit the depth ladder (base §2), the stage is split, not thinned. The sizing rules are base §9's; this spec adds only the trigger table above.
+**How the calibration lands in the plan.** A lean project may collapse phases, merge stages into single tasks, and write short briefs — but never drops the skeleton: the four gates still close, briefs stay self-contained, file surfaces stay disjoint. A complex project may not under-decompose: if a stage's brief cannot fit the depth ladder (`base_tech_spec.md` §2), the stage is split, not thinned. The sizing rules are `base_tech_spec.md` §9's; this spec adds only the trigger table above.
 
 > **Good** — a battery-powered temperature beacon (one sensor, one radio, no display): superloop, one sampling system and one comms system, direct calls where only one consumer exists, compile-time config only. The understanding's adoption table names every mechanism it declined and why.
 >
@@ -87,7 +91,7 @@ Two layers of this spec have different statuses, and planning must treat them di
 
 ### 1.1 The Performance Assessment — how important is performance?
 
-Performance is a planning decision in the same sense as the mechanisms above, settled at the same time: a doc-2 activity (base §2), recorded in `project_understanding.md`, before the systems are designed. It answers one question in two halves — **how important is performance to this product, and if it is important, where does the headroom come from?**
+Performance is a planning decision in the same sense as the mechanisms above, settled at the same time: a doc-2 activity (`base_tech_spec.md` §2), recorded in `project_understanding.md`, before the systems are designed. It answers one question in two halves — **how important is performance to this product, and if it is important, where does the headroom come from?**
 
 **The importance is named in dimensions.** Planning states how important performance is by naming the dimensions the product actually cares about and how critical each one is: throughput (samples, messages, pixels per second), latency (stimulus to response), sustained load (flat out for hours without drift or backlog), startup time, power per operation (battery products), and deadline margin (§12). "Performance is critical" is not an assessment; "display response ≤ 100 ms, 1 kHz × 4-channel sustained sampling, everything else is 1 Hz" is. A product where performance does not matter states that too, with its reason — "nothing exceeds 1 Hz, the MCU is idle 99% of the time" — so the question is closed instead of left open.
 
@@ -115,13 +119,13 @@ The firmware image is organised on the same three axes as every architecture in 
 
 Three tiers of code, plus the silicon beneath:
 
-```
+```text
 ┌─────────────────────────────────────────────────────┐
 │ USER FIRMWARE                                       │
-│ (user-written entry point — app/main.c)             │
+│ (user-written entry point — app/main.{c,cpp})       │
 │ Consumes ONLY the public contract                   │
-│ Calls the app's start; owns the superloop start or  │
-│ the scheduler start                                 │
+│ Calls the app's start; owns the superloop start,    │
+│ bare-metal scheduler start, or vendor app_main      │
 │ Knows: the public contract                          │
 │ Does NOT know: systems, bus, base libs, registers   │
 ├─────────────────────────────────────────────────────┤
@@ -154,13 +158,13 @@ Three tiers of code, plus the silicon beneath:
 └─────────────────────────────────────────────────────┘
 ```
 
-**Layer rules** (base §4's rules; the firmware rows only):
+**Layer rules** (`base_tech_spec.md` §4's rules; the firmware rows only):
 
 - The user entry point consumes only the public contract. Everything else is internal.
 - Systems consume base-lib surfaces and other systems' **shared-type** surfaces — never another system's behavior, never a register, never a vendor header.
 - Base libraries include nothing from systems or the app. The HAL includes only silicon support material (CMSIS device headers and the like).
 - **Register access exists only inside `ws-hal-*` base libraries.** A raw memory-mapped register pointer to a peripheral outside the HAL is a defect, not a shortcut. This is the single rule that keeps a driver portable across MCU families and testable on the host (§16).
-- A third-party library that talks to hardware is wrapped by exactly one system (base §4).
+- A third-party library that talks to hardware is wrapped by exactly one system (`base_tech_spec.md` §4).
 
 > **Good** — the sensor system drives its part through the HAL:
 > ```text
@@ -181,15 +185,15 @@ Three tiers of code, plus the silicon beneath:
 | 3. Core segment | Handlers run on a second core (ESP32, RP2040-class parts) | Inter-core queue with serialized payloads |
 | 4. Link segment | The system's peers live on another chip or host | UART/SPI/USB/network transport with serialized payloads |
 
-Realizes base §4 (no forced end stage): a power-management system stays Stage 1 forever, a telemetry system may be Stage 4 from day one. The planning stage for each system declares its target; the code is identical across shapes and only the transport beneath its contract changes. Which of these shapes the project uses at all is a §1 adoption decision.
+Realizes `base_tech_spec.md` §4 (no forced end stage): a power-management system stays Stage 1 forever, a telemetry system may be Stage 4 from day one. The planning stage for each system declares its target; the code is identical across shapes and only the transport beneath its contract changes. Which of these shapes the project uses at all is a §1 adoption decision.
 
 ## 3. Core Principles — the Embedded Realization
 
-Realizes base §4. The base's principles apply unchanged; this section states only where firmware changes the realization, and adds three principles the silicon forces:
+Realizes `base_tech_spec.md` §4. The base's principles apply unchanged; this section states only where firmware changes the realization, and adds three principles the silicon forces:
 
 - **Systems are independent providers** — realized as statically allocated instances (§7). A system owns its state, its config contract, and its data; it knows data, never another system's behavior.
-- **Communication is bus-mediated** — realized with ISR-aware publishing and bounded static queues (§5). The lifecycle exception is unchanged (base §4): `initialize/start/stop` are called directly before the loop or scheduler starts and after it drains.
-- **Errors are values** — realized without heap and without exceptions (§11; the C form is the language spec's, `embedded_c_tech_spec.md` §6).
+- **Communication is bus-mediated** — realized with ISR-aware publishing and bounded static queues (§5). The lifecycle exception is unchanged (`base_tech_spec.md` §4): `initialize/start/stop` are called directly before the loop or scheduler starts and after it drains.
+- **Errors are values** — realized without heap and without exceptions (§11; concrete form owned by the active `1b` language spec §6).
 - **Deterministic memory.** No dynamic allocation in the message path, the driver path, or after initialization — by default none at all. Every buffer, queue, and system instance has a static size decided at planning time and recorded where the owning system's config lives. A task that wants a heap is an escalation, not an import of `malloc`.
 - **Real-time discipline.** Every handler has a bounded execution time; every timed system has a period and a deadline recorded at planning; priorities are declared, never discovered in the field. Work that cannot finish inside its budget is offloaded or split — it is never "usually fine".
 - **Hardware access discipline.** Registers are reached only through the HAL (§2); hardware configuration is reached only through config (§8); systems implement behavior, base libs implement access.
@@ -210,7 +214,7 @@ Realizes base §4. The base's principles apply unchanged; this section states on
 
 Firmware has a second inventory besides software: the **hardware**. A **component** is a physical part on the board — the MCU, a sensor, a display, a radio, a regulator, a connector-attached module. A **system** is software behavior. The link between them is fixed: every component is driven by exactly one system (or by a base lib when the capability is generic), and that system is built on the HAL, never on registers (§2). The component inventory and the system list must agree: a component with no owning system is an unplanned part, and a system with no component is a phantom.
 
-**The component discovery process.** Hardware selection is a doc-2 activity (base §2's questioning rounds) with a fixed four-step funnel. The lead makes the final selection — as with stack acceptance (base §2), the requirement is an *accepted* component list, with recommendations and reasoning on the table and the lead deciding:
+**The component discovery process.** Hardware selection is a doc-2 activity (`base_tech_spec.md` §2's questioning rounds) with a fixed four-step funnel. The lead makes the final selection — extending `base_tech_spec.md` §2's stack-acceptance protocol and rationale carve-out to hardware selection, the requirement is an *accepted* component list, with recommendations and trade-offs recorded in `project_understanding.md` and the lead deciding:
 
 1. **Inventory** — collect what the lead has selected so far, if anything: a draft BOM, parts on hand, a dev board already chosen, hard constraints (cost, size, power, supply, certifications). No selection yet is a valid starting state.
 2. **Audit** — check every listed part against the project's needs: interface fit (which bus, which voltage), lifecycle and availability, package and assembly reality, documented errata, driver status (an existing base lib, a base lib to create, or raw register work in a HAL), and whether its datasheet and reference manual exist in usable form.
@@ -229,7 +233,7 @@ Firmware has a second inventory besides software: the **hardware**. A **componen
 | Driver status | Existing base lib / base lib to create / inside a HAL lib |
 | Documents | Filenames in the shared docs store (`$WS_ROOT/ws-docs/`, tracked by reference) |
 
-**Component documents are the hardware ground truth and live in the shared docs store** (`$WS_ROOT/ws-docs/`, base §3): every component in the catalog carries its **datasheet**, and every MCU carries its **reference manual** (and errata sheet when one exists). Conventions: one document per file, named `<part>_<document>.pdf` (e.g. `BME280_datasheet.pdf`, `STM32F411_reference_manual.pdf`, `STM32F411_errata.pdf`), held in the shared store and **tracked by reference** from the project catalog — never copied into the project repository, which holds only project-specific documents (design notes, hazard analyses, as-built records). Agents and humans treat these documents — not memory, not a blog — as the authority for anything register-level, and only HAL-lib work (§14) is allowed to depend on register-level facts at all.
+**Component documents are the hardware ground truth and live in the shared docs store** (`$WS_ROOT/ws-docs/`, `base_tech_spec.md` §3): every component in the catalog carries its **datasheet**, and every MCU carries its **reference manual** (and errata sheet when one exists). Conventions: one document per file, named `<part>_<document>.pdf` (e.g. `BME280_datasheet.pdf`, `STM32F411_reference_manual.pdf`, `STM32F411_errata.pdf`), held in the shared store and **tracked by reference** from the project catalog — never copied into the project repository, which holds only project-specific documents (design notes, hazard analyses, as-built records). Agents and humans treat these documents — not memory, not a blog — as the authority for anything register-level, and only HAL-lib work (§14) is allowed to depend on register-level facts at all.
 
 **Downloading the component documents is an early project task, not a lazy one.** As soon as the component catalog exists, every listed document is fetched into the shared docs store and the catalog rows are completed — later tasks then cite documents that already exist instead of stalling on retrieval.
 
@@ -249,13 +253,13 @@ Firmware has a second inventory besides software: the **hardware**. A **componen
 
 ## 5. Communication Model in Firmware
 
-Realizes base §5 — the vocabulary of events (broadcast, past-tense) and commands (directed, imperative), correlation, bounded history, and the dispatch shape is base §5's and is not restated. What firmware adds is everything that interrupts and fixed memory force:
+Realizes `base_tech_spec.md` §5 — the vocabulary of events (broadcast, past-tense) and commands (directed, imperative), correlation, bounded history, and the dispatch shape is `base_tech_spec.md` §5's and is not restated. What firmware adds is everything that interrupts and fixed memory force:
 
-- **Static message path.** Queues, message slots, and payloads are statically allocated at their planned sizes. A message is copied by value into a queue slot; no message ever points at memory that can die before handling. Payload types are the shared value types of §6 — fixed-width value records with no owning pointers (Embedded C realization: `embedded_c_tech_spec.md` §9).
-- **ISR-aware publishing.** Publishing from an interrupt enqueues and defers — it never runs a handler in interrupt context. The deferred dispatch happens in the target system's context (superloop turn or task). From an ISR, the overflow policy is always DropOldest or DropNewest — **Block is illegal in interrupt context**.
-- **Dispatch contexts are declared.** Each system declares where its handlers run (Stage 1–4, §2) and its queue depth, overflow policy, priority, and — for timed systems — period and deadline. These are the bus specifics base §5 defers to planning; they are recorded in `project_understanding.md`.
-- **Handlers stay short and bounded** (base §5: handlers return promptly; long work is offloaded and completion announced as an event). On firmware "long" has a number: a handler that can exceed its system's deadline budget must offload to a worker context or be split.
-- **Serialization by stage** (realizes base §5): payloads that stay inside the image (Stages 1–2) are plain value records; every payload that crosses a core or link boundary (Stages 3–4) must be serializable — fixed-width value fields only, no pointers, registered with the transport's schema so the far side can decode. The universal header fields (type, source, timestamp, correlation id) are always wire-ready.
+- **Static message path.** Queues, message slots, and payloads are statically allocated at their planned sizes. A message is copied by value into a queue slot; no message ever points at memory that can die before handling. Payload types are the shared value types of §6 — fixed-width value records with no owning pointers (language realization: active `1b` spec §9).
+- **ISR-aware publishing.** Publishing from an interrupt enqueues and defers — it never runs a handler in interrupt context. The deferred dispatch happens in the target system's context (superloop turn or task). From an ISR, the overflow policy is always `DropOldest` or `DropNewest` — **`Block` is illegal in interrupt context**.
+- **Dispatch contexts are declared.** Each system declares where its handlers run (Stage 1–4, §2) and its queue depth, overflow policy, priority, and — for timed systems — period and deadline. These are the bus specifics `base_tech_spec.md` §5 defers to planning; they are recorded in `project_understanding.md`.
+- **Handlers stay short and bounded** (`base_tech_spec.md` §5: handlers return promptly; long work is offloaded and completion announced as an event). On firmware "long" has a number: a handler that can exceed its system's deadline budget must offload to a worker context or be split.
+- **Serialization by stage** (realizes `base_tech_spec.md` §5): payloads that stay inside the image (Stages 1–2) are plain value records, and the **in-image header** may carry static Flash string literals (`type`, `source`, `target`, `timestamp`, `correlation_id`, `expects_response`). Every payload that crosses a core or link boundary (Stages 3–4) must be serializable — fixed-width value fields only, no pointers, registered with the transport's schema so the far side can decode — and the Stage 3–4 **wire-link envelope** maps `type`, `source`, and `target` to fixed numeric IDs (or length-prefixed UTF-8) wrapped in explicit link framing (e.g., COBS + length + CRC-16/32); Flash string addresses are never transmitted across chips.
 
 Good — ISR publishes and defers:
 
@@ -275,13 +279,13 @@ ISR: on I2C transfer complete
 
 ## 6. System Contract on the Target
 
-Realizes base §6: synchronous lifecycle (`initialize` from its own config plus its user-override section, `start`, `stop`), identity, and health reporting; universal lifecycle error codes; per-system domain error codes in that system's shared-types surface. Firmware adds:
+Realizes `base_tech_spec.md` §6: synchronous lifecycle (`initialize` from its own config plus its user-override section, `start`, `stop`), identity, and health reporting; universal lifecycle error codes; per-system domain error codes in that system's shared-types surface. Firmware adds:
 
-- **Hardware probing happens in `initialize()`.** A component that does not respond is a decision, not a crash: an **essential** component (catalog criticality) fails initialization — `InitFailed` with detail, startup aborts; an **optional** component degrades — the system starts, reports `Degraded` in health, and emits an event naming the missing part. Silence is never an option (base §7's fail-loud rule applied to hardware).
+- **Hardware probing happens in `initialize()`.** A component that does not respond is a decision, not a crash: an **essential** component (catalog criticality) fails initialization — `InitFailed` with detail, startup aborts; an **optional** component degrades — the system starts, reports `Degraded` in health, and emits an event naming the missing part. Silence is never an option (`base_tech_spec.md` §7's fail-loud rule applied to hardware).
 - **Static instances.** Systems are statically allocated and wired by the hidden app implementation (§7); there is no factory and no heap.
 - **Health is observable on the device.** The app's aggregated status (§7) is surfaced somewhere real — a status LED pattern, the console, the host link — never only in a register a user cannot see.
 
-The concrete C surface — the vtable struct, lifecycle signatures, the error types — is the language spec's (`embedded_c_tech_spec.md` §7).
+The concrete surface — vtable/interface, lifecycle signatures, error types — is owned by the active `1b` language spec §7 (`embedded_c_tech_spec.md` §7 / `embedded_cpp20_tech_spec.md` §7).
 
 Good — optional part degrades loudly:
 
@@ -296,18 +300,24 @@ Bad — the same failure is swallowed: `initialize()` returns OK, sampling reads
 
 ## 7. App Layer on the Target
 
-Realizes base §6's app-layer split — public contract, generated types re-export, hidden implementation, user-written entry point — with the firmware boot sequence behind it. The physical spellings are the language spec's (`embedded_c_tech_spec.md` §8). The four artifacts and their roles are the base's; firmware changes only the entry point's shape:
+Realizes `base_tech_spec.md` §6's app-layer split — public contract, generated types re-export, hidden implementation, user-written entry point — with the firmware boot sequence behind it. The physical spellings are owned by the active `1b` language spec §8 (`embedded_c_tech_spec.md` §8 / `embedded_cpp20_tech_spec.md` §8). The four artifacts and their roles are the base's; firmware changes only the entry point's shape:
 
-- **Boot sequence** (the hidden implementation's startup): clock and board setup via a dedicated board-init contract (`ws_board_init()`, implemented in `boards/<board>/` as an isolated build target that owns boot-time HAL calls so the hidden app implementation stays board-agnostic and HAL-free) → base libs ready → create the bus → initialize systems in declared order with their config paths and override sections (any essential rejection aborts boot) → start systems → send initial commands → hand control to the superloop or start the scheduler. After that, the app orchestrates **only** through the bus (base §4).
-- **The user entry point** (`app/main.c`) owns the last word: it calls the public contract's start, then either runs the superloop turn function or starts the RTOS scheduler — the two shapes an embedded entry point can have. Adding a system never changes this file.
-- **Shutdown** is the base's lifecycle exception realized: drain the loop, `stop()` each system in reverse initialization order, then reset or sleep. There is no Stop command on the bus (base §4: shutdown is lifecycle, not messaging).
+- **Boot sequence** (the hidden implementation's startup): clock and board setup via a dedicated board-init contract (`ws_board_init()` / `ws::board::init()`, implemented in `boards/<board>/` as an isolated build target that owns boot-time HAL calls so the hidden app implementation stays board-agnostic and HAL-free) → base libs ready → create the bus → initialize systems in declared order passing each system's compiled-in Tier-1 `const` config struct pointer from `config/firmware/` plus its bounded Tier-2 NVM override slice (or empty/`NULL`; **any** non-OK/error return from `initialize()` or `start()` aborts boot — including any invalid or non-whitelisted config value per `base_tech_spec.md` §7; optional hardware absences degrade internally inside `initialize()` per §6 and return OK) → start systems → send initial commands → hand control to the superloop or scheduler. After that, the app orchestrates **only** through the bus (`base_tech_spec.md` §4).
+- **The user entry point** (`app/main.{c,cpp}`) owns the last word and takes one of three shapes:
+  1. **Superloop (`main`):** calls the public contract's start, then runs the superloop turn function.
+  2. **Bare-metal RTOS (`main`, e.g. STM32 + native FreeRTOS):** calls the public contract's start, then starts the RTOS scheduler.
+  3. **Vendor-managed RTOS (`app_main`, e.g. ESP-IDF):** the scheduler is already running before user code enters; `app_main()` calls the public contract's start and returns (or yields on an RTOS delay) without starting the scheduler.
+  Adding a system never changes this file.
+- **Shutdown** is the base's lifecycle exception realized: drain the loop, `stop()` each system in reverse initialization order, then reset or sleep. There is no Stop command on the bus (`base_tech_spec.md` §4: shutdown is lifecycle, not messaging).
 
-Good — the user entry point stays a handful of lines (C illustration; exact spelling owned by `embedded_c_tech_spec.md` §8.3):
+Good — the user entry point stays a handful of lines (C illustration; exact spelling owned by the active `1b` language spec §8.3):
 
 ```c
 // app/main.c — the user's file; includes only the public contract
+#include <user_api.h>
+
 int main(void) {
-    ws_app_error_t err = ws_app_start("config/firmware/app_cfg.h");
+    ws_app_error_t err = ws_app_start();
     if (WS_FAILED(err)) { ws_app_panic(err.message ? err.message : "start failed"); }
     for (;;) { ws_app_step(); }          // superloop shape
 }
@@ -317,23 +327,23 @@ Bad — the user entry point is the wiring diagram: it constructs systems, opens
 
 ## 8. Configuration in Firmware
 
-Realizes base §7 — three tiers, single-pointed ownership, fail-loud, field-level hot reload — mapped onto a device that may have no user and no file system:
+Realizes `base_tech_spec.md` §7 — three tiers, single-pointed ownership, fail-loud, field-level hot reload — mapped onto a device that may have no user and no file system:
 
 | Tier | On the device | Owner | Can set |
 |---|---|---|---|
 | 0 — Code defaults | in the driver/system source | System developers | Baseline for every field |
-| 1 — Firmware config | `config/firmware/` — a config file or macro definition list (§ below) | System developers | Every field in the owning system's schema |
+| 1 — Firmware config | `config/firmware/` — a config file or macro definition list (below) | System developers | Every field in the owning system's schema |
 | 2 — User overrides | only where a user surface exists: a display menu, a host link, a config file on a file system, a provisioned flash region | The product's user | Only fields the owning system has whitelisted |
 
-- **Tier 1 mechanics follow size.** A peripheral or system with a small setup gets **one config file — or a macro definition list** — kept in `config/firmware/`; a complex or large setup may be **split** (one file per peripheral or per system). Per-board projects keep a board file beside them (`boards/<board>/`), selected at build time. Whatever the shape, the rule is base §7's: the owning system owns the contract — fields, types, defaults, whitelist, restart markers — and is its only enforcer; the file is developer-owned and ships with the firmware.
-- **Compile-time vs runtime fields are declared.** Fields baked into the image are `requires_restart` by definition — the restart is a reflash. Runtime-tier fields follow base §7's hot-reload rule (field-level diff, `config.changed`, `config.requires_restart` escalation) on whichever surface carries them.
+- **Tier 1 mechanics follow size.** A peripheral or system with a small setup gets **one config file — or a macro definition list** — kept in `config/firmware/`; a complex or large setup may be **split** (one file per peripheral or per system). Per-board projects keep a board file beside them (`boards/<board>/`), selected at build time. Where macros are used, they populate the compiled-in `const` config structs (`k_<periph>_cfg`, §7) passed into `initialize()` rather than being read directly inside system implementations, so systems stay host-testable without recompiling. Whatever the shape, the rule is `base_tech_spec.md` §7's: the owning system owns the contract — fields, types, defaults, whitelist, restart markers — and is its only enforcer; the file is developer-owned and ships with the firmware.
+- **Compile-time vs runtime fields are declared.** Fields baked into the image are `requires_restart` by definition — the restart is a reflash. Runtime-tier fields follow `base_tech_spec.md` §7's hot-reload rule (field-level diff, `config.changed`, `config.requires_restart` escalation) on whichever surface carries them.
 - **Clock speeds and pin maps live in config only.** Users of a HAL never compute dividers or mux values (§14) — they state target frequencies and pin assignments in config; the HAL derives the registers.
-- **No user surface, no Tier 2.** A product with a single button and no configuration omits Tier 2 entirely (realizing base §7 for a device with no user surface). What it may not omit is fail-loud: an invalid value anywhere is rejected and named.
+- **No user surface, no Tier 2.** A product with a single button and no configuration omits Tier 2 entirely (realizing `base_tech_spec.md` §7 for a device with no user surface). What it may not omit is fail-loud: an invalid value anywhere is rejected and named.
 
 Good — one small peripheral, one small config (C illustration; exact spelling owned by the language spec):
 
 ```c
-// config/firmware/uart_cfg.h — the whole setup, macro definition list
+// config/firmware/uart_cfg.h — macro definition list populating k_uart2_cfg
 #define WS_CFG_UART2_BAUD        115200
 #define WS_CFG_UART2_TX_PIN      WS_PIN_A2
 #define WS_CFG_UART2_RX_PIN      WS_PIN_A3
@@ -343,7 +353,7 @@ Bad — configuration scattered through code: `UART2->BRR = 0x1D4C;` buried in a
 
 ## 9. Graph Execution Model
 
-Two scales, exactly as base §5's last rule frames them: only a system's internal pipeline is declarative; the cross-system shape **emerges** from subscriptions and is never configured.
+Two scales, exactly as `base_tech_spec.md` §5's last rule frames them: only a system's internal pipeline is declarative; the cross-system shape **emerges** from subscriptions and is never configured.
 
 ### 9.1 System Orchestration Graph (Macro)
 
@@ -373,11 +383,11 @@ Inside one system, processing may follow a small DAG — its shape lives in that
                                   └→ accumulate → publish(sample)
 ```
 
-Good — a reconfigurable pipeline behind a declarative micro-graph. Bad — the same pipeline "declaratively" spread across systems by configuring who calls whom: that is a configured macro topology, which base §5 forbids.
+Good — a reconfigurable pipeline behind a declarative micro-graph. Bad — the same pipeline "declaratively" spread across systems by configuring who calls whom: that is a configured macro topology, which `base_tech_spec.md` §5 forbids.
 
 ## 10. Policy Framework
 
-Extends base §4 and §7's separation of behavior from configuration: a **policy is a small value answering a fixed question**, and one engine applies it; swapping a policy replaces the value, never the system's code. Systems own their policies; there is no global policy object. Firmware's policy dimensions cluster around the things devices actually vary:
+Extends `base_tech_spec.md` §4 and §7's separation of behavior from configuration: a **policy is a small value answering a fixed question**, and one engine applies it; swapping a policy replaces the value, never the system's code. Systems own their policies; there is no global policy object. Firmware's policy dimensions cluster around the things devices actually vary:
 
 | System | Policy | Question it answers | Good default |
 |---|---|---|---|
@@ -391,7 +401,7 @@ Extends base §4 and §7's separation of behavior from configuration: a **policy
 | Display | Brightness & timeout | How bright, when to blank | Auto-dim after 30 s |
 | Watchdog | Feed policy | Who may feed, when | Only on full system liveness sweep |
 
-The pattern is data-shaped at firmware altitude: a policy is a small immutable value held by the owning system and consulted at its decision points; swapping a policy replaces the value while the system's code stays unchanged. The concrete realization (const-table naming, dispatch tables where a strategy needs behavior) belongs to the language spec (Embedded C: `embedded_c_tech_spec.md` §4, §11).
+The pattern is data-shaped at firmware altitude: a policy is a small immutable value held by the owning system and consulted at its decision points; swapping a policy replaces the value while the system's code stays unchanged. The concrete realization (`const`/`constexpr` designated initializers, const-table naming, and `const` function-pointer dispatch tables where a strategy needs behavior) belongs to the active `1b` language spec §2, §4 (`embedded_c_tech_spec.md` / `embedded_cpp20_tech_spec.md`).
 
 > **Good** — `s_sampling.policy = &k_policy_fast;` replaces one const struct; the sampling system is untouched.
 >
@@ -399,7 +409,7 @@ The pattern is data-shaped at firmware altitude: a policy is a small immutable v
 
 ## 11. Error Handling & Fault Policy
 
-Realizes base §4 (errors are values, typed, with code plus optional message and source) and base §6 (per-system error-code catalogs). On firmware the realization is heap-free: message and source point at **static storage** (string literals in flash), the catalog lives in `project_understanding.md` alongside each system's code enum, and every error value carries one of three fixed severity classes: **Recoverable** (retry or fallback), **Degraded** (continue with reduced capability, health reflects it), or **Fatal** (the system cannot continue).
+Realizes `base_tech_spec.md` §4 (errors are values, typed, with code plus optional message and source) and `base_tech_spec.md` §6 (per-system error-code catalogs). On firmware the realization is heap-free: message and source point at **static storage** (string literals in flash), the catalog lives in `project_understanding.md` alongside each system's code enum, and — as a deliberate firmware extension to `base_tech_spec.md` §4's three-field error value (so callers and fault handlers can route directly without allocating or inspecting secondary events) — every error value carries one of three fixed **severity** classes: **Recoverable** (retry or fallback), **Degraded** (continue with reduced capability, health reflects it), or **Fatal** (the system cannot continue).
 
 What firmware adds is a **fault policy** for the things error values cannot express:
 
@@ -429,7 +439,7 @@ Bad — the failure is a hang: `while (!ready) {}` in an init path with no timeo
 - **Adopt an RTOS when the trigger fires**: two or more concurrent deadlines that a cooperative loop cannot hold, drivers that block, or middleware (LVGL, a TCP/IP stack, FatFS with concurrent access) that assumes tasks and blocking calls.
 - **When an RTOS is needed, FreeRTOS is the default.** A different RTOS is a legitimate choice — but only on the §13.2 override protocol: the requirement FreeRTOS fails to meet is stated, candidates are compared with trade-offs, one is recommended, and **the lead decides**. The chosen RTOS, its version pin, the reasoning, and the fact that it was the lead's call are recorded in `project_understanding.md`. The default is never silently replaced.
 
-**Mapping the model to contexts** (realizes base §5's dispatch shape at firmware altitude):
+**Mapping the model to contexts** (realizes `base_tech_spec.md` §5's dispatch shape at firmware altitude):
 
 | Concept | Superloop shape | RTOS shape |
 |---|---|---|
@@ -437,9 +447,9 @@ Bad — the failure is a hang: `while (!ready) {}` in an init path with no timeo
 | System's dispatch context | its turn in the loop | its own task, or a shared worker task |
 | Long work offloaded | a state machine across turns | a worker task; completion as an event |
 | ISR entry | `publish_from_isr` → deferred turn | `publish_from_isr` → task notification |
-| Lifecycle | before the loop starts / after it drains | before the scheduler starts / after it stops |
+| Lifecycle | before the loop starts / after it drains | before the scheduler starts (or inside `app_main` on vendor-managed RTOS) / after it stops |
 
-**Real-time discipline** (base §13's "time is a test dimension" applied to design): every timed system declares period, deadline, and priority in the understanding; handler budgets are checked against them at plan review; priorities are assigned by deadline, not by taste; and a design that only meets its deadlines on average is redesigned, not tuned. When an RTOS is adopted, the HAL's monotonic timebase must live on a dedicated hardware timer (or explicit tick hook) so it never collides with the RTOS's own tick interrupt. Stack and RAM budgets per context are declared alongside — the language spec's build enforces what can be enforced (size reports, stack-usage analysis; `embedded_c_tech_spec.md` §3).
+**Real-time discipline** (`base_tech_spec.md` §13's "time is a test dimension" applied to design): every timed system declares period, deadline, and priority in the understanding; handler budgets are checked against them at plan review; priorities are assigned by deadline, not by taste; and a design that only meets its deadlines on average is redesigned, not tuned. When an RTOS is adopted, the HAL's monotonic timebase must live on a dedicated hardware timer (or explicit platform monotonic timer / tick hook) so it never collides with the RTOS's own tick interrupt. Stack and RAM budgets per context are declared alongside — the active `1b` language spec's build enforces what can be enforced (size reports, stack-usage analysis; §3).
 
 ## 13. Default Middleware & the Override Protocol
 
@@ -451,14 +461,16 @@ Firmware repeatedly needs the same three capabilities, and picking them per proj
 | Graphics (when a display UI exists) | **LVGL** | Mature, widget-complete, C-native, MIT, well-documented, display-driver seam matches our HAL split |
 | File system (when named files are needed) | **FatFS** | Small, battle-tested, C-native, works on raw block media our HAL exposes |
 | Silicon support (STM32) | **CMSIS device headers + our `ws-hal-*`** | Register-level truth without vendor HAL lock-in |
-| HAL | **`ws-hal-<family>-<language>` from `ws-base-libs`** (e.g. `ws-hal-stm32f7-embedded-c`) | Ours, uniform across families, per-peripheral headers (§14), language-suffixed per base §8 |
+| HAL | **`ws-hal-<family>-<language>` from `ws-base-libs`** (e.g. `ws-hal-stm32f7-embedded-c`) | Ours, uniform across families, per-peripheral headers (§14), language-suffixed per `base_tech_spec.md` §8 |
 | Flash/debug tooling | whatever the provider workspace pins (§15) | Tooling is environment, not code — it is pinned in the workspace |
 
 Two hard rules on top of the table:
 
-**13.1 No vendor HAL.** For STM32, the project consumes **CMSIS headers** (core + device headers, startup, and the register definitions they carry) and nothing else from ST. ST's HAL, LL, or anyone else's HAL/framework is not consumed — the only HALs this family uses are the ones created in the `ws-base-libs` organisation (§14). Where a silicon vendor ships no standalone register-level material and only a bundled framework, the base lib for that family carries the minimal register-level subset as its own source, decided per family and recorded in the understanding — the boundary stays: systems see `ws-hal-*`, never vendor code.
+**13.1 No vendor HAL (and radio/SoC SDK quarantine).**
+- **Bare-metal register-documented MCUs (e.g. STM32):** The project consumes **CMSIS headers** (core + device headers, startup, and the register definitions they carry) and nothing else from the vendor. ST's HAL, LL, or anyone else's HAL/framework is not consumed — the only HALs this family uses are the ones created in the `ws-base-libs` organisation (§14).
+- **Radio/SoC platforms with mandatory bundled SDKs (e.g. ESP-IDF, nRF Connect SDK):** Where wireless stacks (Wi-Fi, BLE, lwIP) or closed binary blobs ship only inside a vendor SDK and standalone register-level control is not viable, the vendor SDK is **quarantined** — peripheral SDK drivers live strictly inside `ws-hal-<family>-<language>` (behind the host-testable `WS_HAL_USE_FAKE` seam), and radio/network stacks live inside a dedicated base lib or the single owning comms system (§2), paired with a recorded per-target heap exception under D9 in `project_understanding.md`. The architectural boundary stays intact: systems never scatter vendor SDK calls across the codebase.
 
-**13.2 The override protocol.** A default is a starting position with force behind it: it is replaced only deliberately, never by drift. To override any default:
+**13.2 The override protocol.** A default is a starting position with force behind it: it is replaced only deliberately, never by drift. Extending `base_tech_spec.md` §2's stack-acceptance rationale exception, every middleware override records its decision and trade-offs in `project_understanding.md`:
 
 1. State the concrete requirement the default fails to meet (not "we prefer X").
 2. Name the candidates and their trade-offs, including keeping the default and paying its cost.
@@ -472,16 +484,25 @@ Two hard rules on top of the table:
 
 ## 14. The Embedded Base Library (HAL) & Dependency Strategy
 
-Realizes base §8 (decision tree, workshop → publish → consume, manifest discipline, language-suffixed naming) for the embedded case. The HAL is a base library like any other — general-purpose, project-free, consumed exactly like a third-party lib — with one addition to the family's lib inventory: **one HAL lib per device family and language**, named `ws-hal-<family>-<language>` (e.g. `ws-hal-stm32f4-embedded-c`, `ws-hal-stm32f7-embedded-c`, `ws-hal-stm32h7-embedded-c`, `ws-hal-esp32-embedded-c`; referred to generically as `ws-hal-*`). Apply base §8's decision tree first: the `ws-base-libs` organisation may already carry the family and the driver; **use existing base libs when they exist, create them when they are missing** — never fork around them.
+Realizes `base_tech_spec.md` §8 (decision tree, workshop → publish → consume, one authoritative manifest per dependency, language-suffixed naming, the two mandatory live GitHub org inventory checkpoints, and phase-gate lifecycle reviews) for the embedded case. The HAL is a base library like any other — general-purpose, project-free, consumed exactly like a third-party lib — with one addition to the family's lib inventory: **one HAL lib per device family and language**, named `ws-hal-<family>-<language>` (e.g. `ws-hal-stm32f4-embedded-c`, `ws-hal-stm32f7-embedded-c`, `ws-hal-stm32h7-embedded-c`, `ws-hal-esp32-embedded-c`; referred to generically as `ws-hal-*`).
 
-**Shape of a HAL lib** (the permanent layout is the language spec's — `embedded_c_tech_spec.md` §11):
+**Two mandatory live GitHub org inventory checkpoints (`base_tech_spec.md` §8):**
+
+1. **Once during project planning** — before `project_understanding.md` or `project_plan.md` schedules any base-lib, HAL, workspace, or sandbox creation, scan **both** `$WS_ROOT/{ws-libs,ws-workspaces,ws-sandboxes}` **and** the live GitHub organisations (`gh repo list ws-base-libs`, `ws-workspaces`, and `ws-sandboxes` when a companion/host surface may adopt a browser sandbox), matching by **capability and language** across both `<language>`-suffixed (`ws-<name>-<language>`, `ws-hal-<family>-<language>`) and legacy un-suffixed repos (so legacy un-suffixed repos in another language are never mistaken for firmware libraries). Record the reuse / extend / create inventory in `docs/spec_selection.md` and ratify it in `docs/project_understanding.md`.
+2. **Before creating any base or HAL library mid-project** — re-run the `$WS_ROOT` + GitHub org scan, audit any existing sibling or legacy repo, present the reuse / extend / create recommendation, and obtain **explicit lead sign-off** before creating a standalone workshop copy or requesting a new repository.
+
+**Use existing base libs when they exist, extend them upstream when they are close, and create them only when nothing suitable exists** — never fork around them.
+
+**Lifecycle reviews (`base_tech_spec.md` §8).** Run at **every phase gate** (and before any release): verify pin hygiene across `deps.json` (and any indexed native manifests), audit the unmerged branch-ref register in `project_understanding.md`, confirm continued justification for each base/HAL lib, and confirm no orphaned standalone workshop clones remain.
+
+**Shape of a HAL lib** (the permanent layout is owned by the active `1b` language spec §11):
 
 - **Per-peripheral headers, not one mega-header.** Each peripheral is its own public header — `<ws/hal/stm32f4/gpio.h>`, `i2c.h`, `uart.h`, `adc.h`, `timer.h`, `rcc.h`, `flash.h` — so a project includes only what its board uses. A header **includes its own dependency headers**: `i2c.h` pulls in `rcc.h` (clock enable) and `gpio.h` (pin setup) internally, because that is what using I2C requires. The user never does setup before use; the header's implementation does.
 - **The user surface is config → init → interface.** The user configures the peripheral (in the config file or macro list, §8), calls init, and calls the interface — read/write, enable/disable, start/stop, callbacks. The user never touches registers and never computes clock speeds: **clock trees, dividers, and pin muxing are config inputs** (target frequency, pin assignment) that the HAL derives.
 - **Well-defined docs are part of the lib, not a follow-up.** Every HAL and base lib carries: a README (purpose, quick start, full config reference with every field and default), per-header API documentation, an examples directory with one small working example per peripheral, and a quirks/errata section naming the hardware surprises the lib absorbs. A lib without docs is not promotable (promotion gate in this spec and the language spec).
 - **Host-testable seam.** The HAL's headers define the access shape systems use; the same shape is implementable by a host-side fake, so systems built on the HAL are unit-testable on the host (§16). This is why the interface is behavioral (init/read/write), not register-shaped.
 
-**Silicon support material** (CMSIS device headers, startup code, linker scripts) is **dependency material**: pinned in `deps.json`, materialised into `$WS_ROOT/ws-libs/` by `sync`, and linked by the build like every other dependency (base §3, §8) — never copied or vendored ad hoc into the project tree. It is consumed only by `ws-hal-*` libs and board startup wiring.
+**Silicon support material** (CMSIS device headers, startup code, linker scripts) is **dependency material**: pinned in `deps.json`, materialised into `$WS_ROOT/ws-libs/` by `$WS_ROOT/ws-tools/sync`, and linked by the build like every other dependency (`base_tech_spec.md` §3, §8) — never copied or vendored ad hoc into the project tree. It is consumed only by `ws-hal-*` libs and board startup wiring. Where a multi-language firmware product also carries companion managed-ecosystem surfaces (such as a web UI or host tools), those surfaces keep their own native lockfile-backed manifests with `$WS_ROOT/ws-cache/`, indexed via root `deps.json` without duplicating pins (`base_tech_spec.md` §8).
 
 Good — a peripheral used through the HAL (C illustration; exact spelling owned by the language spec):
 
@@ -502,33 +523,34 @@ GPIOA->MODER = (GPIOA->MODER & ~0xF0) | 0xA0;   // pin mux by hand
 
 ## 15. Embedded Workspaces
 
-Building, flashing, and debugging firmware is environment work, and environment drift is how "it builds on my machine" reaches hardware. The family keeps it in one namespace: the **`ws-workspaces` organisation** — one repository per containerized workspace, whether embedded (one per MCU provider: `stm32`, `esp32`, `nrf52`, …) or non-embedded (language/stack workspaces like `cpp23`, `web-ts-vite`, …), cloned 1:1 into `$WS_ROOT/ws-workspaces/<workspace>/`. An embedded workspace is the complete, containerized environment for its provider's devices: toolchain, flashing and debug tooling, probe configuration, and monitoring.
+Building, flashing, and debugging firmware is environment work, and environment drift is how "it builds on my machine" reaches hardware. The family keeps it in one namespace: the **`ws-workspaces` organisation** — one repository per containerized workspace, whether embedded (one per MCU provider: `stm32`, `esp32`, `nrf52`, …) or non-embedded (language/stack workspaces like `cpp23`, `web-ts-vite`, …), cloned 1:1 into `$WS_ROOT/ws-workspaces/<workspace>/`. During planning, check both `$WS_ROOT/ws-workspaces/` and `gh repo list ws-workspaces` before authoring any new workspace container (`base_tech_spec.md` §8). An embedded workspace is the complete, containerized environment for its provider's devices: toolchain, flashing and debug tooling, probe configuration, and monitoring.
 
 **What a workspace is:**
 
 - **One repo per provider, in the `ws-workspaces` organisation.** A project records which workspace it uses (`ws-workspaces/stm32`, `ws-workspaces/esp32`, …) in `project_understanding.md`; two projects on the same provider share one workspace and pin its version independently of every other workspace.
-- **Runs inside a Docker container.** The toolchain pin, the flash tools, and the debug server live in the image; the same image serves a developer laptop and CI. The workspace image name and tag are pinned in the workspace repo, and the project's canonical command set (the language spec's `embedded_c_tech_spec.md` §3) invokes everything through it.
+- **Runs inside a Docker container.** The toolchain pin, the flash tools, and the debug server live in the image; the same image serves a developer laptop and CI. The workspace image name and tag are pinned in the workspace repo, and the project's canonical command set (the active `1b` language spec §3) invokes everything through it.
 - **Builds, flashes, and debugs.** The workspace carries the build entry points, the flash/verify flow, and the debug configuration (probe setup, GDB server, openocd/pyOCD/probe-rs config as the provider needs — tooling is environment and may be vendor or open tooling; what it may not be is unpinned).
 - **Good monitoring features are part of the definition, not a bonus.** At minimum: console streaming (UART/RTT/semihosting) with capture to file, live watch of declared variables, flash-and-verify with a result report, per-build size and RAM reports, reset-reason and hard-fault capture, and a single `monitor` entry point that aggregates what a debugging session needs. If a project's user test requires seeing device behavior, the workspace is where the seeing happens (§16's gate 4).
 - **Hardware attachment is declared.** Which probe, which device, which serial endpoints — recorded in the workspace config and echoed in the understanding, so an agent or a human knows what "flash" means before running it.
-- **It sees the shared root.** The container mounts or syncs `$WS_ROOT` (base §3), so the project's pinned libs and shared tools sit exactly where every agent and developer expects them — no per-project downloads.
+- **It sees the shared root.** The container mounts or syncs `$WS_ROOT` (`base_tech_spec.md` §3), so the project's pinned libs and shared tools sit exactly where every agent and developer expects them — no per-project downloads.
 
-Workspaces follow the base's repository discipline (base §3: one home per repo type — apps, `ws-base-libs`, `ws-sandboxes`, and `ws-workspaces`); the adopted workspace repo and tag are recorded in the project's understanding. Workspaces are never a build dependency of firmware code: the firmware's build is defined by the repo's own build files; the workspace only provides the environment they run in.
+Workspaces follow the base's repository discipline (`base_tech_spec.md` §3: one home per repo type — apps, `ws-base-libs`, `ws-sandboxes`, and `ws-workspaces`); the adopted workspace repo and tag are recorded in the project's understanding. Workspaces are never a build dependency of firmware code: the firmware's build is defined by the repo's own build files; the workspace only provides the environment they run in.
 
 > **Good** — one command surface, one environment:
 > ```text
-> scripts/build.sh debug     # runs in the stm32 workspace container
-> scripts/flash.sh           # flashes + verifies + reports
-> scripts/monitor.sh         # console stream + reset-reason + size summary
+> scripts/build.sh target-debug  # runs in the stm32 workspace container
+> scripts/test.sh host-debug     # host CTest suite against fake HAL
+> scripts/flash.sh               # flashes + verifies + reports
+> scripts/monitor.sh             # console stream + reset-reason + size summary
 > ```
 >
 > **Bad** — every developer installs `arm-none-eabi-gcc` at whatever version, flashes with whatever tool is installed, and CI is a third environment again.
 
 ### 15.1 The Debug & Observability Tool (Web)
 
-The workspace's monitoring surface (above) is completed by one shared tool: a **web-based debug and observability UI** for the device — accessible, interactive, and deep. It starts as a high-level architecture and is pulled and configured per project for its specific MCU and libraries; it extends the probe tooling that already exists (flashing and GDB-class debugging) with the detail those tools do not put in one place. **Its requirements are described here in language-agnostic terms on purpose** — what it must be and do, never what it is written in; when it is built it is its own project with its own set (base + its language spec(s) + the web UI architecture). The stack itself is pinned below as the accepted stack — a lead decision, replaceable only through the §13.2 override protocol.
+The workspace's monitoring surface (above) is completed by one shared tool: a **web-based debug and observability UI** for the device — accessible, interactive, and deep. It starts as a high-level architecture and is pulled and configured per project for its specific MCU and libraries; it extends the probe tooling that already exists (flashing and GDB-class debugging) with the detail those tools do not put in one place. **Its behavioral requirements are stated language-agnostically below, separate from the pinned accepted stack**; when it is built it is its own project with its own set (base + its language spec(s) + its matched architecture specs). The stack itself is pinned below as the accepted stack — a lead decision, replaceable only through the §13.2 override protocol.
 
-- **The accepted stack (pinned).** Backend / translate layer: **C++** — the layer that speaks to the debug transport, register maps, and awareness adapters (GDB-class debug, CMSIS-class register maps, FreeRTOS, LVGL). Web frontend: **TypeScript + Vite + Tailwind**. Chosen for performance and a secure, standard web toolchain. The tool project's set carries `cpp23_tech_spec.md` and `typescript_tech_spec.md` alongside `web_ui_tech_spec.md`; no project re-litigates this stack, and any replacement follows the §13.2 override protocol — requirement, candidates, recommendation, lead decides.
+- **The accepted stack (pinned).** Backend / translate layer: **C++** — the layer that speaks to the debug transport, register maps, and awareness adapters (GDB-class debug, CMSIS-class register maps, FreeRTOS, LVGL). Web frontend: **TypeScript + Vite + Tailwind**. Chosen for performance and a secure, standard web toolchain. The tool project's set carries `cpp23_tech_spec.md` and `typescript_tech_spec.md` alongside `system_architecture_spec.md` and `web_ui_tech_spec.md`; no project re-litigates this stack, and any replacement follows the §13.2 override protocol — requirement, candidates, recommendation, lead decides.
 
 **One web surface over two providers** — the target and the simulation (§16.1) — so the tool works with or without hardware attached:
 
@@ -541,7 +563,7 @@ The workspace's monitoring surface (above) is completed by one shared tool: a **
 | Internals | RTOS task/queue state, graphics object tree, system health and config (§6) | awareness adapters |
 
 - **The translate layer is the tool's spine.** A backend layer speaks to whatever holds the truth — a debug transport (GDB-remote-class), device register maps, and library-awareness adapters (RTOS, graphics stack) — and the web frontend speaks to that layer over one API. The UI and agents consume the same schema: what a human sees in the browser is what an agent reads as data.
-- **Feature awareness follows the shared-lib discipline** (base §8, `$WS_ROOT`): for every capability — debug bridge, register-map engine, RTOS awareness, graphics awareness, log streams — use the shared lib when it exists; extend it when it lacks features (branch, test, offer upstream); create and publish it when nothing exists. Never fork around a shared lib, never keep a private copy.
+- **Feature awareness follows the shared-lib discipline** (`base_tech_spec.md` §8, `$WS_ROOT`): for every capability — debug bridge, register-map engine, RTOS awareness, graphics awareness, log streams — use the shared lib when it exists; extend it when it lacks features (branch, test, offer upstream); create and publish it when nothing exists. Never fork around a shared lib, never keep a private copy.
 - **Access levels are declared, and the default is the safe one:**
 
 | Level | Meaning | Rule |
@@ -559,13 +581,14 @@ A register-and-memory UI is **full device control**: any binding beyond localhos
 
 ## 16. Testing & Verification
 
-Realizes base §13 (standalone-testable systems, standalone base libs, time as a test dimension, CI gates). The firmware specifics are about the seam that makes host testing possible:
+Realizes `base_tech_spec.md` §13 (standalone-testable systems, standalone base libs, time as a test dimension, CI/on-target split, hazardous-energy safety cases, phase-scoped gate-4 cadence). The firmware specifics are about the seam that makes host testing possible:
 
-- **Host tests are the default.** Systems are compiled for the host against the HAL's interface with a **fake HAL** behind it (§14) — simulated peripherals, injected interrupts, controllable time. Every system is testable standalone against an in-process bus with peers simulated (base §13); no host test needs hardware.
+- **Host tests are the default CI tier.** Systems are compiled for the host against the HAL's interface with a **fake HAL** behind it (§14) — simulated peripherals, injected interrupts, controllable time. Every system is testable standalone against an in-process bus with peers simulated (`base_tech_spec.md` §13); CI runs this host/fake-HAL tier automatically with zero hardware dependency.
 - **On-target tests are the second tier.** A small on-target suite (boot smoke, peripheral bring-up against real hardware, timing budgets) runs wherever a device is attached — the workspace's hardware-in-the-loop setup (§15). On-target tests verify what fakes cannot: real clocks, real errata, real timing.
-- **Integration and user tests happen on hardware.** Gate 3 (integration) runs the assembled image against the real board or the HIL rig; gate 4 (user testing) is the user running the stage or phase's checklist **on the device** — the LED does the thing, the display shows the thing, the host receives the thing (base §9's four gates unchanged).
-- **Time is a test dimension** (base §13): every wait has a timeout, every timing budget has recorded headroom, and the fake-HAL clock is steerable so time-dependent behavior is tested deterministically.
-- **Size and stack are gate-1 facts** where the project sets budgets: the build reports flash/RAM/stack usage and gate 1 fails on a budget breach (the language spec's mechanics, `embedded_c_tech_spec.md` §3).
+- **Integration, phase-scoped user tests, and phase gates.** Gate 3 (integration) runs the assembled image against the real board or the HIL rig; gate 4 (user testing) is the user running the stage or phase's checklist **on the device** — the LED does the thing, the display shows the thing, the host receives the thing (`base_tech_spec.md` §9's four gates unchanged). **Testing cadence is phase-scoped (`base_tech_spec.md` §13):** the gate-4 checklist accumulates across the phase so regressions surface where they occur. A phase gate passes when constituent tasks have closed gates 1–2, constituent stages have closed their stage gates, the phase's library lifecycle review has run (§14, `base_tech_spec.md` §8), the phase's outcome has been demonstrated to and signed off by the lead on hardware, and the closing commit is tagged (`base_tech_spec.md` §9).
+- **Time is a test dimension** (`base_tech_spec.md` §13): every wait and test has a timeout, every timing budget has recorded headroom, and the fake-HAL clock is steerable so time-dependent behavior is tested deterministically.
+- **Size and stack are gate-1 facts** where the project sets budgets: the build reports flash/RAM/stack usage and gate 1 fails on a budget breach (active `1b` language spec §3).
+- **Hazardous energy (`base_tech_spec.md` §13).** Projects with custom hardware that stores or delivers hazardous energy also carry a hardware safety case and energising gates (`hardware_tech_spec.md`); projects controlling hazardous energy solely through unmodified off-the-shelf hardware record their hazard mitigations and fail-safe rules in `project_understanding.md`.
 
 ### 16.1 Host-First Simulation — Port Last
 
@@ -585,16 +608,16 @@ Realizes base §13 (standalone-testable systems, standalone base libs, time as a
 
 ## 17. Agent Workflow
 
-Realizes base §11 (the main agent plans and reviews; sub-agents execute self-contained briefs; the main agent never writes project code). When agents build firmware, `docs/agent_workflow.md` is created (base §1 doc 6) and this section's minimums are its floor:
+Realizes `base_tech_spec.md` §11 (the main agent plans and reviews; sub-agents execute self-contained briefs; the main agent never writes project code). When agents build firmware, `docs/agent_workflow.md` is created (`base_tech_spec.md` §1 doc 6) and this section's minimums are its floor:
 
-- **Reading order before any code change** for the main agent: this spec → `project_understanding.md` → `project_plan.md` (the task) → `testing_spec.md`. Sub-agents read none of these — they receive a self-contained brief (base §9).
-- **Dependencies**: read `deps.json` first (base §8). No ad-hoc dependency, no vendored source drop, no editing synced checkouts under `$WS_ROOT/ws-libs/` (modify base libs via the workshop flow, base §8).
+- **Reading order before any code change** for the main agent: the assembled spec set (`docs/base_tech_spec.md` → active `1b` language spec(s) such as `docs/embedded_c_tech_spec.md` or `docs/embedded_cpp20_tech_spec.md` → `docs/embedded_system_spec.md` + matched peer specs such as `docs/hardware_tech_spec.md`) → `docs/project_understanding.md` → `docs/project_plan.md` (the task) → `docs/testing_spec.md`. Sub-agents read none of these — they receive a self-contained brief (`base_tech_spec.md` §9).
+- **Dependencies**: read the authoritative manifest first (`deps.json` for C/C++ firmware; native lockfile-backed manifests for any companion managed-ecosystem surfaces — `base_tech_spec.md` §8). No ad-hoc dependency, no vendored source drop, no editing synced checkouts under `$WS_ROOT/ws-libs/` (modify base libs via the standalone workshop flow, `base_tech_spec.md` §8).
 - **Hardware truth**: the shared docs store (§4) is the authority for register-level facts, and register-level work happens only inside `ws-hal-*` libs (§2). A task that needs a register fact names the document in its brief.
 - **Environment discipline**: build, flash, and debug only through the project's workspace (§15) — the canonical command set, inside its container. An agent never installs toolchains ad hoc.
 - **Hardware escalation**: flashing, on-target debugging, and HIL runs require an attached device. An agent without hardware produces the artifact, runs every host-side gate, and escalates the on-target step to whoever holds the board — it never claims an untested flash.
-- **Scope and verification**: a change stays within one layer unless the brief says otherwise; the brief's minimum tests pass before handoff (base §9's gates); version control is centralised per base §10.
+- **Scope and verification**: a change stays within one layer unless the brief says otherwise; the brief's minimum tests pass before handoff (`base_tech_spec.md` §9's gates); version control is centralised per `base_tech_spec.md` §10.
 
-Everything agent-specific lives in `docs/agent_workflow.md`, everything git-specific in `docs/git_workflow.md` (base §10).
+Everything agent-specific lives in `docs/agent_workflow.md`, everything git-specific in `docs/git_workflow.md` (`base_tech_spec.md` §10).
 
 ## 18. Good vs Bad — Embedded Reference
 
@@ -659,7 +682,7 @@ Everything agent-specific lives in `docs/agent_workflow.md`, everything git-spec
 
 | What broke | Why | Rule | Where |
 |---|---|---|---|
-| *(None recorded yet — failure-mode-first entries land here per base §14.)* | — | — | — |
+| *(None recorded yet — failure-mode-first entries land here per `base_tech_spec.md` §14.)* | — | — | — |
 
 ## Change Log
 
@@ -672,3 +695,6 @@ Everything agent-specific lives in `docs/agent_workflow.md`, everything git-spec
 | Component-document download becomes an early project task (not lazy retrieval); the pin/port map (`hardware/wiring/pin_map.md`) is a required artifact alongside the catalog — drafted at planning, verified against board manual + MCU datasheet before the schematic is frozen | §4 |
 | Spec-audit cleanup: removed dangling `system_architecture_spec.md` fallback authority (B2 — firmware sets are now self-contained); swept stale `docs/datasheets/` leftovers (§0, §18); fixed broken `base §8` → `base §7` references (§8, §10); aligned HAL/base-lib naming (`ws-hal-<family>-<language>`) and `$WS_ROOT/ws-libs/` linking with base §3/§8 (§2, §13, §14); clarified boot-time board-init HAL seam (§7); added RTOS tick vs HAL timebase non-collision rule (§12); added Amendments section per base §14 | preamble, §0, §2, §7, §8, §10, §11, §12, §13, §14, §18, Amendments |
 | Lead decision: workspaces move from a single monorepo to the `ws-workspaces` GitHub organisation (one repo per workspace, e.g. `ws-workspaces/stm32`, cloned 1:1 into `$WS_ROOT/ws-workspaces/<workspace>/`) | §15 |
+| Reconciled with `base_tech_spec.md` and `embedded_c_tech_spec.md` (all section numbers §0–§18 preserved): added peer `1c` `hardware_tech_spec.md` row and named `docs/spec_selection.md` in §0; aligned §1, §14, and §17 with one-authoritative-manifest-per-dependency (multi-language `native_manifests` + `$WS_ROOT/ws-cache/` coexistence) and spelled out `$WS_ROOT/ws-tools/sync`; added the two mandatory live GitHub org inventory checkpoints (`$WS_ROOT` + `gh repo list`, matching by capability and language across suffixed and legacy repos, with mid-project lead sign-off) in §14 and `ws-workspaces` planning scan in §15; fixed §7 `ws_app_start()` / compiled-in Tier-1 `const` config pointer mismatch against `embedded_c_tech_spec.md` §7/§8.3 and updated §15 preset examples (`target-debug` / `host-debug`); added `target` and `expects_response` (for commands) to §5 wire headers; added hazardous-energy safety-case / off-the-shelf fail-safe rules, explicit CI host/fake-HAL tier, phase-scoped gate-4 cadence, and phase-gate pass criteria to §16; updated §17 reading order to the full assembled spec set; tied §4/§13.2 decision rationale explicitly to `base_tech_spec.md` §2's stack-acceptance carve-out, softened §15.1's wording contradiction while preserving the pinned stack, fixed §10 `embedded_c_tech_spec.md` ref (`§2, §4`) and §8 `(below)` typo | §0, §1, §4, §5, §7, §8, §10, §13.2, §14–§17 |
+| Cross-spec alignment pass: clarified §7 boot-abort wording (`InitFailed` including any invalid/non-whitelisted config value vs. optional hardware degradation); clarified §8 that macro lists populate `k_<periph>_cfg` `const` structs; declared §11 `severity` explicitly as a deliberate firmware extension to `base_tech_spec.md` §4; added phase-gate library lifecycle reviews to §14 and §16 and scoped `ws-sandboxes` scan in §14; added `system_architecture_spec.md` to §15.1's Web Debug Tool spec set | §7, §8, §11, §14, §15.1, §16 |
+| Reconciled with `embedded_cpp20_tech_spec.md` review: added `embedded_cpp20_tech_spec.md` as peer `1b` firmware language spec and added active-`1b` mapping note in §0; split §5 headers into Stages 1–2 in-image vs. Stages 3–4 wire-link framing; added vendor-managed RTOS (`app_main`) as the third entry-point shape and tightened non-OK boot-abort wording in §7; amended §13.1 to distinguish bare-metal MCUs (CMSIS only) from radio/SoC platforms with mandatory bundled SDKs (ESP-IDF quarantine + per-target D9 heap exception) | Preamble, §0, §2, §5, §6, §7, §10, §12, §13.1, §15, §16, §17 |

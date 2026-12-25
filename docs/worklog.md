@@ -241,3 +241,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: src/drivers/heater_output/heater_output.h
 - commit: main
 - notes: released ws-hal-stm32f7-embedded-c v0.4.0 (37dbd1d) with APB1 basic timers TIM6/TIM7 (exact zero-drift PSC=35/ARR=59999 for 20 ms at 108 MHz, Cortex-M7 ARM AN321 SR read-back + DSB/ISB barriers, NVIC priority 6 for FreeRTOS safety) and pinned in deps.json; implemented HAL-free behavioral API in src/drivers/heater_output/heater_output.{h,c} with Tier-1 defaults in config/firmware/app_cfg.h (2000 ms window, 20 ms tick = 1x 50 Hz AC cycle, 200 ms min-off, 100 ms min-on). Ready for P3.S2.T1 (profile engine).
+
+## Spec Sync & Pre-`P3.S2.T1` Alignment (`2026-12-19` / `2026-12-25`)
+- date: 2026-12-25
+- outcome: done
+- tests: spec byte-parity verified against `/srv/ai/projects/tech-specs/` (`base_tech_spec.md`, `embedded_c_tech_spec.md`, `embedded_system_spec.md`, `hardware_tech_spec.md`, `web_ui_tech_spec.md`); `scripts/test.sh` (6/6 Unity suites across `host-debug`, `host-release`, `host-disco-debug` with explicit finite CTest timeouts) via `memguard`
+- handoff: docs/project_plan.md
+- commit: main (spec-sync + CTest timeout alignment commits)
+- notes: synced `docs/base_tech_spec.md`, `docs/embedded_c_tech_spec.md`, `docs/embedded_system_spec.md`, staged `docs/web_ui_tech_spec.md`, and aligned `docs/testing_spec.md` (incl. Phase 6 Storage/Logs/GUI Gate-4 checklist renumbering) + `docs/project_plan.md` (removed pre-commit notice banner; aligned Phase 4 C++23 lib discovery to live `ws-base-libs` org scan); relaxed `docs/agent_workflow.md` §1 per lead decision to allow small inline edits/review fixes; added explicit finite CTest `TIMEOUT` properties in `CMakeLists.txt` and `CMakePresets.json` per `embedded_c_tech_spec.md` §3.2. Also noted prior commit SHAs for `P3.S1.T1` (`b8985b3`, `0a070df`), `phase-2` (`3f84e2a`), and unlogged fixes (`5b4799e`, `3ef14e2`, `efbf00d`). Ready for `P3.S2.T1`.
