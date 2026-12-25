@@ -111,17 +111,20 @@
     {
       "name": "host-debug",
       "configurePreset": "host-debug",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 30 }
     },
     {
       "name": "host-release",
       "configurePreset": "host-release",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 30 }
     },
     {
       "name": "host-disco-debug",
       "configurePreset": "host-disco-debug",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 30 }
     }
   ]
 }

@@ -148,6 +148,7 @@ else()
         tests/smoke_test.c)
     target_link_libraries(smoke_test PRIVATE reflow_core unity)
     add_test(NAME smoke_test COMMAND smoke_test)
+    set_tests_properties(smoke_test PROPERTIES TIMEOUT 10)
 
     add_executable(max31855_test
         tests/max31855_test.c)
@@ -155,6 +156,7 @@ else()
         "${REFLOW_BOARD_DIR}")
     target_link_libraries(max31855_test PRIVATE reflow_drivers ws-hal-stm32f7-embedded-c unity)
     add_test(NAME max31855_test COMMAND max31855_test)
+    set_tests_properties(max31855_test PROPERTIES TIMEOUT 10)
 
     add_executable(heater_output_test
         tests/heater_output_test.c)
@@ -162,6 +164,7 @@ else()
         "${REFLOW_BOARD_DIR}")
     target_link_libraries(heater_output_test PRIVATE reflow_drivers ws-hal-stm32f7-embedded-c unity)
     add_test(NAME heater_output_test COMMAND heater_output_test)
+    set_tests_properties(heater_output_test PROPERTIES TIMEOUT 10)
 
     add_executable(temp_sampling_test
         tests/temp_sampling_test.c)
@@ -175,6 +178,7 @@ else()
         ws-bus-embedded-c
         unity)
     add_test(NAME temp_sampling_test COMMAND temp_sampling_test)
+    set_tests_properties(temp_sampling_test PROPERTIES TIMEOUT 10)
 
     add_executable(safety_monitor_test
         tests/safety_monitor_test.c)
@@ -187,6 +191,7 @@ else()
         ws-bus-embedded-c
         unity)
     add_test(NAME safety_monitor_test COMMAND safety_monitor_test)
+    set_tests_properties(safety_monitor_test PROPERTIES TIMEOUT 10)
 
     add_executable(sensing_safety_integration_test
         tests/sensing_safety_integration_test.c)
@@ -205,6 +210,7 @@ else()
         ws-hal-stm32f7-embedded-c
         unity)
     add_test(NAME sensing_safety_integration_test COMMAND sensing_safety_integration_test)
+    set_tests_properties(sensing_safety_integration_test PROPERTIES TIMEOUT 10)
 
     add_executable(reflow_sim
         tests/sim/phase0_sim.c)
