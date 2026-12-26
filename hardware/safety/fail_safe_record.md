@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-24 · **Task:** `P1.S1.T2` · **Authority:** `docs/hardware_tech_spec.md` §3 (Fail-Safe Rules 1–6) · **Companion:** `hardware/safety/hazard_analysis.md`
 
-> **Amended 2026-12-26 (`P3.S1.T2`), lead re-review pending.** Changed: Rule 1 and Rule 3 firmware contracts, the SSR rows and trip time in §2, and the active board pin. Active board: `NUCLEO-F767ZI`, SSR pin **`PF12`** (CN7.20 / D8). `PI2` below is the same signal on the `STM32F746G-DISCO`.
+> **Amended 2026-12-26 (`P3.S1.T2`), re-reviewed and approved by the Project Lead 2026-12-26 (recorded per explicit chat approval).** Changed: Rule 1 and Rule 3 firmware contracts, the SSR rows and trip time in §2, and the active board pin. Active board: `NUCLEO-F767ZI`, SSR pin **`PF12`** (CN7.20 / D8). `PI2` below is the same signal on the `STM32F746G-DISCO`.
 
 ---
 

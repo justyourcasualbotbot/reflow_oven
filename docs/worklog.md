@@ -265,3 +265,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/test_guide.md (S3-HW-1, S3-HW-2)
 - commit: see branch P3.S1.T2-heater-safety-interlock
 - notes: F16 now measures over a full 120 s sliding window, so 0.25 C/s is caught at any phase. Re-initialising `heater_output` applies the longer of the old and new minimum off times. `Dependencies.cmake` accepts branch pins again and loads `ws-io-embedded-c` right after `ws-error-embedded-c`.
+
+## P3.S1.T2 (closeout) — bench drill passed, safety records approved
+- date: 2026-12-26
+- outcome: done
+- tests: lead ran the `target-drill` watchdog and CPU fault drill on the NUCLEO-F767ZI SELV bench and reported all checks passed (user gate); all host gates and CI as in the entries above
+- handoff: hardware/safety/hazard_analysis.md, hardware/safety/fail_safe_record.md
+- commit: see branch P3.S1.T2-heater-safety-interlock
+- notes: lead re-reviewed and approved both amended safety records by chat. ws-bus-embedded-c v0.2.0 and ws-hal-stm32f7-embedded-c v0.5.0 are released and pinned by tag. `flash.sh` now says so when the ST-Link is present but the STM32 has no power (JP3 on E5V with the bench supply off). F15/F16 limits still need tuning on the dummy load (P3.S4.T1).

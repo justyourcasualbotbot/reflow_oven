@@ -3,7 +3,7 @@
 **Date:** 2026-11-24 · **Task:** `P1.S1.T2` · **Authority:** `docs/hardware_tech_spec.md` §2–§3, §6 · **Schematics:** `hardware/schematics/power_chain.kicad_sch`, `hardware/schematics/control_side.kicad_sch` · **Standards reference:** AS/NZS 62368-1 / IEC 62368-1 (NZ 240 VAC 50 Hz mains)
 
 
-> **Amended 2026-12-26 (`P3.S1.T2`), lead re-review pending.** Changed: firmware mitigations in `HZ-01`, `HZ-08`, `HZ-09`. Active board: `NUCLEO-F767ZI`, SSR pin **`PF12`** (CN7.20 / D8), MAX31855 `CS` **`PD14`**. `PI2` / `PA8` below are the same signals on the `STM32F746G-DISCO`.
+> **Amended 2026-12-26 (`P3.S1.T2`), re-reviewed and approved by the Project Lead 2026-12-26 (recorded per explicit chat approval).** Changed: firmware mitigations in `HZ-01`, `HZ-08`, `HZ-09`. Active board: `NUCLEO-F767ZI`, SSR pin **`PF12`** (CN7.20 / D8), MAX31855 `CS` **`PD14`**. `PI2` / `PA8` below are the same signals on the `STM32F746G-DISCO`.
 ---
 
 ## 1. Per-Block Hazard Classification (`hardware_tech_spec.md` §2)

@@ -228,7 +228,7 @@
 - **Depends:** P0.S4.T1.
 - **Learn:** time-proportional control of a zero-crossing SSR — why fast PWM is wrong here.
 
-**P3.S1.T2 — heater safety interlock *(added 2026-12-26 after the full-repo audit; must close before `P3.S2.T2`)***
+**P3.S1.T2 — heater safety interlock *(COMPLETE 2026-12-26; added after the full-repo audit)***
 - **Deliverable:** one owner for the SSR pin (`ws_board`); latched safety kill in `heater_output` that only `safety_monitor` releases; command timeout; `F15`/`F16` plausibility checks; IWDG, CPU fault handlers and reset-cause banner; injected bus locking.
 - **Outputs:** `boards/common/**`, `src/drivers/heater_output/**`, `src/systems/{safety_monitor,temp_sampling}/**`, `src/app/app_api.c`, tests, `hardware/safety/**`; upstream `ws-hal-stm32f7-embedded-c` `v0.5.0` and `ws-bus-embedded-c` `v0.2.0`.
 - **Tests:** `heater_safety_integration_test` judges the physical pin; on target, the `target-drill` bench drill (`docs/test_guide.md`).
