@@ -305,3 +305,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/test_guide.md (S3-HW-3)
 - commit: see branch P3.S1.T4-audit-hardening
 - notes: plugging the probe back in turned faults=0x0022 into 0x002A. The extra bit is SENSOR_NOISE: at least one 10 Hz sample was rejected between two 1 Hz log lines, most likely contact bounce. The fault latched and the SSR stayed OFF, as designed; only the guide's expected value was incomplete, and it now says so. That code did not change in this task. RESET cleared all faults.
+
+## P3.S2.T1 — profile engine & built-in/RAM profiles
+- date: 2026-12-27
+- outcome: done-with-notes (all host gates pass; lead approval pending, so the branch is not merged)
+- tests: 10/10 Unity suites on host-debug, host-release, host-disco-debug and host-asan; clang-tidy 0 findings on host and target code; all target presets build; 41 deliberate faults in the engine and the system were each caught by a test (two needed a stronger test first)
+- handoff: src/systems/oven_control/oven_control.h
+- commit: see branch P3.S2.T1-profile-engine
+- notes: lead chose the starter profiles, edit limits, slow-oven rule and end-of-run temperature (project_understanding.md §14). `oven_control` is built and tested but not started by the app: P3.S2.T2 wires it in together with the control loop. Its command slots grew from 32 B to 128 B so a profile is saved in one message. Events have their own DropOldest queue (review finding): a refused sample would fail temp_sampling and starve the watchdog. New events `ProfileSelected` and `CommandRejected`. Targets may not fall from one segment to the next, and ramps below 0.1 C/s are refused.

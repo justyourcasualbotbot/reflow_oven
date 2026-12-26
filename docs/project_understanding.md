@@ -62,7 +62,7 @@ Bus-mediated pub/sub (base §4–§5): systems know data, never each other's beh
 
 ### 3.2 Event / command catalog (draft — names normative)
 
-**Events (past tense, broadcast):** `TemperatureSampled` (°C ×100, validity, timestamp) · `PhaseChanged` (segment index, phase label) · `RunStarted` (profile id, actor) · `RunCompleted` (outcome, summary ref) · `RunAborted` (actor, reason) · `SetpointOverridden` (value, actor, session-scoped) · `FaultRaised` / `FaultCleared` (code, severity) · `ProfileSaved` / `ProfileDeleted` / `ProfileListChanged` · `LogFinalized` (run file ref) · `UserSignedIn` / `UserSignedOut` (role) · `CardMounted` / `CardRemoved` · `LinkStatusChanged` (transport, state) · `HealthChanged` (system, status).
+**Events (past tense, broadcast):** `TemperatureSampled` (°C ×100, validity, timestamp) · `PhaseChanged` (segment index, phase label) · `RunStarted` (profile id, actor) · `RunCompleted` (profile id, peak temperature, duration) · `RunAborted` (actor, reason, fault code) · `SetpointOverridden` (value, actor, session-scoped) · `FaultRaised` / `FaultCleared` (code, severity) · `ProfileSelected` / `ProfileSaved` / `ProfileDeleted` / `ProfileListChanged` · `LogFinalized` (run file ref) · `UserSignedIn` / `UserSignedOut` (role) · `CardMounted` / `CardRemoved` · `LinkStatusChanged` (transport, state) · `HealthChanged` (system, status) · `CommandRejected` (command, error code, actor; answers a refused command with its correlation id).
 
 **Commands (imperative, single handler, correlation id where answered):** `StartRun` (profile id, actor) → `RunStarted`/error · `AbortRun` (actor) · `SelectProfile` (id, actor) · `OverrideSetpoint` (°C ×100, actor) · `SaveProfile` (record, actor) · `DeleteProfile` (id, actor) · `ClearFault` / `ResetFault` (code, actor) · `GetStatus` (actor) · `SignIn` / `SignOut` (account, PIN) · `CreateAccount` / `DeleteAccount` (actor, target) · `UpdateSettings` (section, fields, actor) · `DeleteRunLog` (id, actor). Request/response is a pattern over the bus with correlation ids (base §5) — no second channel.
 
@@ -71,7 +71,7 @@ Bus-mediated pub/sub (base §4–§5): systems know data, never each other's beh
 | System | Dispatch | Queue × payload | Overflow | Task priority | Period | Deadline |
 |---|---|---|---|---|---|---|
 | `temp_sampling` | own task | 8 × 16 B | DropOldest | 4 | 100 ms | 20 ms |
-| `oven_control` | own task | 8 × 32 B | DropNewest + busy error | 3 | 1000 ms (PID/window) | 100 ms |
+| `oven_control` | own task | commands 8 × 128 B *(was 32 B until 2026-12-27: `SaveProfile` carries one whole profile)*; events 8 × 32 B | commands: Reject (the sender gets a busy error); events: DropOldest. Two queues, because a refused event fails its publisher and would starve the watchdog | 3 | 1000 ms (PID/window); queues are drained every 100 ms | 100 ms |
 | `safety_monitor` | own task | 8 × 32 B | DropOldest | 5 (highest app) | 100 ms *(was 500 ms until 2026-12-26; needed for the ≤ 200 ms sensor-fault trip in `fail_safe_record.md`)* | 50 ms |
 | `host_link` | own task | 16 × 64 B | DropOldest | 1 | 100 ms (10 Hz telemetry) + RX poll | 100 ms |
 | `run_logger` | own task | 16 × 32 B | DropOldest | 1 | event + 1 Hz flush | 500 ms |
@@ -190,7 +190,7 @@ Lifecycle (every system): `INIT_FAILED`, `CONFIG_INVALID`, `BUS_OVERFLOW`, `TIME
 | System | Codes (initial) |
 |---|---|
 | `temp_sampling` | `SENSOR_OPEN`, `SENSOR_SHORT`, `SENSOR_NOISE`, `SPI_COMM` |
-| `oven_control` | `PROFILE_INVALID`, `RUN_STATE_CONFLICT`, `OUTPUT_FAULT` |
+| `oven_control` | `PROFILE_INVALID`, `RUN_STATE_CONFLICT`, `SENSOR_NOT_READY`, `HEAT_NOT_ALLOWED`, `BAD_COMMAND`, `OUTPUT_FAULT` (`OUTPUT_FAULT` arrives with `P3.S2.T2`) |
 | `safety_monitor` | `RUNAWAY_DETECTED`, `OVERTEMP`, `SENSOR_STALE`, `OUTPUT_TIMEOUT`, `NO_TEMP_RISE`, `UNCOMMANDED_HEAT` |
 | `profile_store` | `PROFILE_CORRUPT`, `STORAGE_FULL`, `WRITE_FAILED` |
 | `run_logger` | `LOG_WRITE_FAILED`, `LOG_CHECK_FAILED`, `INDEX_CORRUPT` |
@@ -258,5 +258,10 @@ Cross-cutting every phase: role-aware contracts (actor fields + permission seams
   2. **Defer Stage 5 (`P1.S2.T2`, H3 240 VAC) until post-Phase 5 wireless STM32 flashing:** hardware stays on the bench until ESP32-S3 wireless bridge + wireless STM32 flashing (`P5.S2.T3`) work, so the controller transfers into the oven enclosure **once** without removal for ST-Link flashing.
   3. **Mandatory Post-Relocation Re-Check (`S5.4` / `bench_bringup_workbook.md` §5.0 `R1–R6`):** after moving from bench to oven and BEFORE attaching H3 240 VAC mains, re-verify unpowered shorts, `R2` fail-safe pull-down, loaded low-voltage rails, `F1–F5` SSR hold-off, live `B1–B5` MAX31855 + open-TC trip, and in-enclosure wireless flash + `B1` abort.
   4. **Defense-in-depth wireless STM32 flashing with mutual-exclusion `RUN / FLASH` switch (`P5.S2.T3`):** all four interlocks (`IDLE` + `SSR=OFF` + LAN auth + physical `RUN / FLASH` switch) are implemented from day one; **switch = `FLASH`** permits flashing and **refuses `StartRun`**, **switch = `RUN`** permits heating runs and **refuses flashing**. During bench dev (`S5.1–S5.3`), the physical switch enforcement flag (`WS_CFG_FLASH_SWITCH_ENFORCE`) may remain disabled (`0`, leaving the first 3 interlocks active); it **must be enabled (`1`) and verified in `S5.4` (`R6`) before live H3 oven operation**.
+- **2026-12-27 Profile Decisions (RATIFIED by Lead, `P3.S2.T1`):**
+  1. **Starter profiles:** SAC305 = 1.5 °C/s to 150 °C, 0.33 °C/s to 180 °C, 1.2 °C/s to **240 °C**, hold 10 s. Sn63/Pb37 = 1.5 °C/s to 140 °C, 0.25 °C/s to 160 °C, 1.2 °C/s to **210 °C**, hold 10 s. General values for the alloy, still to be proven in the real oven.
+  2. **Limits for edited profiles:** target ≤ 250 °C, ramp ≤ 3 °C/s, hold ≤ 10 min per segment, ≤ 8 segments; anything else is `PROFILE_INVALID`.
+  3. **Slow oven:** a hold starts once the oven is within 5 °C of the target; 120 s late at any target aborts the run with the heater off.
+  4. **End of run:** the heater is off for the whole cool phase and the run completes at 50 °C; after 60 min of cooling it is reported as aborted.
 - **KiCad wrapper:** ungoverned spike, **no Python anywhere** (lead decision) — native agent access or a C++ wrapper; flash/debug automation likewise runs through OpenOCD driven from C++. If the wrapper becomes a governed tool it binds `cpp23_tech_spec.md` (delta confirmation).
-- **Exact phase/segment name set** (preheat/soak/reflow/cool labels) and starter template values finalized in the plan.
+- **Phase names:** a profile holds `preheat`, `soak` and `reflow` segments. `cool` is added to every run by the engine and cannot be stored, so no profile can leave it out.

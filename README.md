@@ -32,7 +32,7 @@ Before the first build, and after any change to `deps.json`, fetch the pinned li
 | `include/user/` | Public app contract (`user_api.h`). `user_types.h` is generated in the build folder from the headers listed in `cmake/generate_user_types.cmake` |
 | `include/system/` | Internal contracts (`isystem.h`, `board.h`, `reflow_types.h`) |
 | `src/app/app_api.c` | Hidden application implementation (HAL-free) |
-| `src/systems/` | `temp_sampling` and `safety_monitor`, which talk only over the message bus |
+| `src/systems/` | `temp_sampling`, `safety_monitor` and `oven_control` (runs reflow profiles; not started by the app until the control loop exists), which talk over the message bus |
 | `src/drivers/` | Drivers still private to this project (`heater_output`). Look in the [driver catalog](https://github.com/ws-base-libs/ws-drivers-embedded-c/blob/main/CATALOG.md) before adding one |
 | `boards/<board>/`, `boards/common/` | Per-board `board_init.c` (`ws_board` target, private HAL), linker script, memory map |
 | `config/firmware/` | Tier-1 compile-time firmware config (`app_cfg.h`) |

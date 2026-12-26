@@ -253,10 +253,11 @@
 
 ### S3.2 Control system
 
-**P3.S2.T1 — profile engine & built-in/RAM profiles**
+**P3.S2.T1 — profile engine & built-in/RAM profiles *(software complete 2026-12-27; awaiting lead approval)***
 - **Deliverable:** segment/phase tracking, end-of-profile, built-in flash starter templates (e.g., SAC305 lead-free + Sn63/Pb37 leaded) + editable active RAM profile slot (persisted SD store joins in P6), `PhaseChanged`/`RunStarted`/`RunCompleted`/`RunAborted` events, `StartRun`/`AbortRun`/`SelectProfile`/`SaveProfile` commands (actor fields present).
-- **Outputs:** `src/systems/oven_control/profile_engine.*`, tests.
-- **Tests:** segment transitions, end-of-profile, invalid profile rejection (`PROFILE_INVALID`), RAM profile update round-trip.
+- **Outputs:** `src/systems/oven_control/{profile_engine,oven_control}.*`, `src/include/reflow_events.h`, `config/firmware/app_cfg.h`, tests.
+- **Contract for `P3.S2.T2`:** `oven_control` is not started by the app yet, because a run without a control loop could only time out. `P3.S2.T2` wires it into `app_api.c` (step it every loop turn, after `safety_monitor`; pass `ws_safety_monitor_is_output_allowed()` as `heat_allowed`; include it in the watchdog feed and in `ws_app_status()`). Command duty 0 whenever `ws_oven_control_status().wants_heat` is false. Until the systems become RTOS tasks everything runs in one context; before that changes, `ws_oven_control_status()`, `ws_oven_control_get_profile()` and `ws_safety_monitor_is_output_allowed()` need a lock or a bus message. On `WS_HEATER_OUT_INHIBITED`, end the run through `s_abort_run()` with a new abort reason.
+- **Tests:** segment transitions, end-of-profile, invalid profile rejection (`PROFILE_INVALID`), RAM profile update round-trip. Full runs of both built-in profiles next to the real `safety_monitor`.
 - **Depends:** P0.S3.T2.
 
 **P3.S2.T2 — PID + window scheduler + override + Tier-2 settings**
@@ -271,6 +272,7 @@
 **P3.S3.T1 — shared C17 wire protocol lib + `host_link` system**
 - **Deliverable:** tiny pure-C17 shared wire protocol library (universal explicit-serialized structs, fixed-width fields, versioned Stages 3–4 wire-link header with `target`/`expects_response` per `embedded_system_spec.md` §5 + CRC16 framing, zero heap) consumable identically by **STM32 (C17)**, **ESP32 (ESP-IDF C/C++)**, and the **C++23 thin local backend**; plus the STM32 `host_link` system (`16 × 64 B` `DropOldest` queue, priority 1) over non-blocking UART RX/TX. Publishes telemetry frames (1–10 Hz: temp, CJC, target, phase, duty %, run state, fault bitmask, link health) and translates inbound host commands (`StartRun`, `AbortRun`, `OverrideSetpoint`, `SelectProfile`, `SaveProfile`, `ClearFault`, `ResetFault`, `UpdateSettings`, `GetStatus`) strictly into bus commands — **zero direct SSR access and zero safety authority**. Active-run link-loss policy (ratified 2026-12-09): STM32 continues the bounded active profile safely under `safety_monitor` (`F1–F5`) + `K1`, flags `LINK_LOST` on `LD3`, and keeps physical `B1` (`PC13`) abort authoritative. *(If promoted to `ws-base-libs` rather than kept project-internal, run the mandatory live GitHub org + `$WS_ROOT` scan, obtain lead sign-off, develop in a standalone out-of-tree workshop, and consume via `deps.json`.)*
 - **Outputs:** project-internal `src/protocol/reflow_proto/` (or out-of-tree `ws-reflow-proto` pinned in `deps.json`), `src/systems/host_link/**`, `docs/protocol_host_link.md`, tests (codec fuzz/CRC/malformed/stall + `reflow_sim` round-trip).
+- **Note from `P3.S2.T1`:** a `SaveProfile` payload is 120 B, so frames must carry more than the 64 B queue slot planned here.
 - **Tests:** CRC mismatch & malformed frames rejected cleanly (`FRAME_MALFORMED`, `CRC_MISMATCH`); TX stall drops oldest telemetry without stalling PID/safety; every command routes through bus with actor fields intact.
 - **Depends:** P3.S2.T2, P2.S3.T2.
 - **Learn:** one zero-heap C17 wire protocol compiles into STM32, ESP32, and the C++23 server — zero duplicated framing code.
@@ -419,6 +421,7 @@
 - **Depends:** P0.S4.T1.
 
 **P6.S1.T2 — `profile_store` + signed-off pre-run checks**
+- **Takes over from `oven_control`:** `SaveProfile` moves to `profile_store` (a command can have only one handler), so `oven_control` needs another way to receive the active profile.
 - **Deliverable:** persistent SD profile CRUD + starter templates + corrupt rejection (`F8`); signed-off pre-run gate (`project_understanding.md` §12: mount + write/read-back integrity + expected log size vs free space → `STORAGE_LOW` / `LOG_CHECK_FAILED` refusals, `F12–F14`).
 - **Outputs:** `src/systems/profile_store/**`, `src/systems/oven_control/pre_run.*`, tests.
 - **Depends:** P6.S1.T1, P3.S2.T1.
