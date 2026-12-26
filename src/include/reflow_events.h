@@ -4,7 +4,8 @@
  *
  * Compulsory names per docs/project_understanding.md §3.2, §3.4, and §10.
  * Payloads stay inside the firmware image as plain C17 structs sized to fit
- * the §3.3 per-system queue budgets (temp_sampling: 8x16 B, safety_monitor: 8x32 B).
+ * the §3.3 per-system queue budgets (temp_sampling: 8x16 B, safety_monitor: 8x32 B,
+ * oven_control: 8x128 B commands + 8x32 B events).
  */
 #ifndef WS_REFLOW_EVENTS_H
 #define WS_REFLOW_EVENTS_H
@@ -31,11 +32,22 @@ extern "C" {
 #define WS_EVT_FAULT_CLEARED "FaultCleared"
 #define WS_EVT_HEALTH_CHANGED "HealthChanged"
 #define WS_EVT_HEATER_WINDOW_UPDATED "HeaterWindowUpdated"
+#define WS_EVT_RUN_STARTED "RunStarted"
+#define WS_EVT_PHASE_CHANGED "PhaseChanged"
+#define WS_EVT_RUN_COMPLETED "RunCompleted"
+#define WS_EVT_RUN_ABORTED "RunAborted"
+#define WS_EVT_PROFILE_SELECTED "ProfileSelected"
+#define WS_EVT_PROFILE_SAVED "ProfileSaved"
+#define WS_EVT_COMMAND_REJECTED "CommandRejected"
 
 /* Single-handler commands (imperative). */
 #define WS_CMD_CLEAR_FAULT "ClearFault"
 #define WS_CMD_RESET_FAULT "ResetFault"
 #define WS_CMD_SET_TEMP_CAL "SetTempCalOffset"
+#define WS_CMD_START_RUN "StartRun"
+#define WS_CMD_ABORT_RUN "AbortRun"
+#define WS_CMD_SELECT_PROFILE "SelectProfile"
+#define WS_CMD_SAVE_PROFILE "SaveProfile"
 
 /* Per-system queue budgets (project_understanding.md §3.3). */
 #define WS_TEMP_SAMPLING_QUEUE_DEPTH 8u
@@ -43,6 +55,11 @@ extern "C" {
 
 #define WS_SAFETY_MONITOR_QUEUE_DEPTH 8u
 #define WS_SAFETY_MONITOR_QUEUE_PAYLOAD 32u
+
+#define WS_OVEN_CONTROL_QUEUE_DEPTH 8u
+#define WS_OVEN_CONTROL_QUEUE_PAYLOAD 128u /* one whole profile, so a save is never partial */
+#define WS_OVEN_CONTROL_EVENT_DEPTH 8u
+#define WS_OVEN_CONTROL_EVENT_PAYLOAD 32u
 
 /* ---------------------------------------------------------------------------
  * Role-aware actor contract (project_understanding.md §3.4).
@@ -137,6 +154,139 @@ typedef struct {
 } ws_heater_window_msg_t;
 
 /* ---------------------------------------------------------------------------
+ * Reflow profiles and runs (oven_control).
+ * --------------------------------------------------------------------------- */
+
+typedef enum {
+    WS_PHASE_NONE = 0, /**< No run. Never valid inside a profile. */
+    WS_PHASE_PREHEAT = 1,
+    WS_PHASE_SOAK = 2,
+    WS_PHASE_REFLOW = 3,
+    WS_PHASE_COOL = 4, /**< Added to every run by the engine. Never valid inside a profile. */
+} ws_profile_phase_t;
+
+#define WS_PROFILE_MAX_SEGMENTS 8u
+#define WS_PROFILE_NAME_SIZE 16u /* including the terminating NUL */
+
+/** @brief Profile ids. 0 is never valid, so a zeroed command cannot start the oven. */
+#define WS_PROFILE_ID_NONE 0u
+#define WS_PROFILE_ID_SAC305 1u /**< Built in, read-only. */
+#define WS_PROFILE_ID_SN63PB37 2u /**< Built in, read-only. */
+#define WS_PROFILE_ID_RAM 3u /**< The one editable slot. Empty until SaveProfile fills it. */
+
+/** @brief Ramp the setpoint to target, wait for the oven to arrive, then hold. */
+typedef struct {
+    ws_temp_centi_c_t target_centi_c;
+    uint16_t ramp_centi_c_per_s;
+    uint16_t hold_s; /**< Counted from when the oven arrives. */
+    uint8_t phase; /**< ws_profile_phase_t: preheat, soak or reflow. */
+    uint8_t reserved[3];
+} ws_profile_segment_t;
+
+/** @brief The heating part of a run. Cooling is not stored: the engine always adds it. */
+typedef struct {
+    uint8_t id;
+    uint8_t segment_count; /**< 1..WS_PROFILE_MAX_SEGMENTS */
+    uint16_t reserved;
+    char name[WS_PROFILE_NAME_SIZE];
+    ws_profile_segment_t segments[WS_PROFILE_MAX_SEGMENTS];
+} ws_profile_t;
+
+/** @brief Error codes of oven_control, also carried by CommandRejected. */
+typedef enum {
+    WS_OVEN_CONTROL_OK = 0,
+    WS_OVEN_CONTROL_BAD_CONFIG,
+    WS_OVEN_CONTROL_NOT_RUNNING, /**< The system itself is not started. */
+    WS_OVEN_CONTROL_BAD_COMMAND, /**< Payload has the wrong size. */
+    WS_OVEN_CONTROL_PROFILE_INVALID, /**< Unknown, empty, read-only, or outside the limits. */
+    WS_OVEN_CONTROL_RUN_STATE_CONFLICT, /**< Not possible while a run is (or is not) active. */
+    WS_OVEN_CONTROL_SENSOR_NOT_READY, /**< No fresh valid temperature. */
+    WS_OVEN_CONTROL_HEAT_NOT_ALLOWED, /**< safety_monitor holds the heater OFF. */
+} ws_oven_control_err_t;
+WS_ERROR_TYPE(ws_oven_control_err_t, ws_oven_control_error_t);
+
+typedef enum {
+    WS_ABORT_NONE = 0,
+    WS_ABORT_REQUESTED, /**< AbortRun command. */
+    WS_ABORT_SAFETY, /**< A fault was raised, or safety_monitor holds the heater OFF. */
+    WS_ABORT_SENSOR_LOST, /**< No fresh temperature reaches oven_control. */
+    WS_ABORT_TOO_SLOW, /**< The oven did not reach a segment target in time. */
+    WS_ABORT_COOL_TIMEOUT, /**< The oven did not cool down in time. */
+    WS_ABORT_STOPPED, /**< oven_control was stopped during the run. */
+} ws_abort_reason_t;
+
+/** @brief StartRun and SelectProfile. */
+typedef struct {
+    uint8_t profile_id;
+    uint8_t reserved;
+    ws_actor_t actor; /**< Caller role/account (enforcement in P6). */
+} ws_profile_cmd_t;
+
+typedef struct {
+    ws_actor_t actor;
+} ws_abort_run_cmd_t;
+
+typedef struct {
+    ws_actor_t actor;
+    uint16_t reserved;
+    ws_profile_t profile; /**< id must be WS_PROFILE_ID_RAM. */
+} ws_save_profile_cmd_t;
+
+typedef struct {
+    uint8_t profile_id;
+    uint8_t segment_count; /**< Heating segments; the cool phase comes on top. */
+    ws_actor_t actor;
+    ws_temp_centi_c_t start_centi_c;
+    ws_time_ms_t event_time_ms;
+} ws_run_started_msg_t;
+
+typedef struct {
+    uint8_t profile_id;
+    uint8_t segment_index; /**< Equals segment_count in the cool phase. */
+    uint8_t phase; /**< ws_profile_phase_t */
+    uint8_t reserved;
+    ws_temp_centi_c_t target_centi_c;
+    ws_time_ms_t event_time_ms;
+} ws_phase_changed_msg_t;
+
+typedef struct {
+    uint8_t profile_id;
+    uint8_t reserved[3];
+    ws_temp_centi_c_t peak_centi_c; /**< Hottest reading during the run. */
+    uint32_t duration_ms;
+    ws_time_ms_t event_time_ms;
+} ws_run_completed_msg_t;
+
+typedef struct {
+    uint8_t profile_id;
+    uint8_t segment_index;
+    ws_actor_t actor; /**< Who sent AbortRun, else the system. */
+    uint8_t reason; /**< ws_abort_reason_t */
+    uint8_t reserved;
+    uint16_t fault_code; /**< ws_fault_code_t behind WS_ABORT_SAFETY, if known. */
+    ws_temp_centi_c_t temp_centi_c; /**< Last known temperature. */
+    uint32_t duration_ms;
+    ws_time_ms_t event_time_ms;
+} ws_run_aborted_msg_t;
+
+/** @brief ProfileSelected and ProfileSaved. */
+typedef struct {
+    uint8_t profile_id;
+    uint8_t reserved;
+    ws_actor_t actor;
+    ws_time_ms_t event_time_ms;
+} ws_profile_event_t;
+
+/** @brief The answer to a refused command; carries that command's correlation id. */
+typedef struct {
+    const char *command; /**< Static literal command name. */
+    uint8_t error; /**< ws_oven_control_err_t */
+    uint8_t reserved;
+    ws_actor_t actor;
+    ws_time_ms_t event_time_ms;
+} ws_command_rejected_msg_t;
+
+/* ---------------------------------------------------------------------------
  * System health change broadcast payload.
  * --------------------------------------------------------------------------- */
 
@@ -160,6 +310,23 @@ _Static_assert(sizeof(ws_heater_window_msg_t) <= WS_SAFETY_MONITOR_QUEUE_PAYLOAD
                "ws_heater_window_msg_t exceeds safety_monitor 32 B queue budget");
 _Static_assert(sizeof(ws_health_changed_msg_t) <= WS_SAFETY_MONITOR_QUEUE_PAYLOAD,
                "ws_health_changed_msg_t exceeds safety_monitor 32 B queue budget");
+_Static_assert(sizeof(ws_save_profile_cmd_t) <= WS_OVEN_CONTROL_QUEUE_PAYLOAD,
+               "ws_save_profile_cmd_t exceeds oven_control 128 B queue budget");
+_Static_assert(sizeof(ws_profile_cmd_t) <= WS_OVEN_CONTROL_QUEUE_PAYLOAD,
+               "ws_profile_cmd_t exceeds oven_control 128 B queue budget");
+_Static_assert(sizeof(ws_abort_run_cmd_t) <= WS_OVEN_CONTROL_QUEUE_PAYLOAD,
+               "ws_abort_run_cmd_t exceeds oven_control 128 B queue budget");
+_Static_assert(sizeof(ws_temp_sample_msg_t) <= WS_OVEN_CONTROL_EVENT_PAYLOAD,
+               "ws_temp_sample_msg_t exceeds oven_control 32 B event budget");
+_Static_assert(sizeof(ws_fault_event_t) <= WS_OVEN_CONTROL_EVENT_PAYLOAD,
+               "ws_fault_event_t exceeds oven_control 32 B event budget");
+/* The planned listeners (gui, run_logger) have 32 B slots. */
+_Static_assert(sizeof(ws_run_started_msg_t) <= 32u, "ws_run_started_msg_t exceeds 32 B");
+_Static_assert(sizeof(ws_phase_changed_msg_t) <= 32u, "ws_phase_changed_msg_t exceeds 32 B");
+_Static_assert(sizeof(ws_run_completed_msg_t) <= 32u, "ws_run_completed_msg_t exceeds 32 B");
+_Static_assert(sizeof(ws_profile_event_t) <= 32u, "ws_profile_event_t exceeds 32 B");
+_Static_assert(sizeof(ws_run_aborted_msg_t) <= 32u, "ws_run_aborted_msg_t exceeds 32 B");
+_Static_assert(sizeof(ws_command_rejected_msg_t) <= 32u, "ws_command_rejected_msg_t exceeds 32 B");
 
 /** @brief Bounds-checked byte copy for fixed-size bus payloads (avoids unsafe memcpy). */
 static inline bool ws_copy_bytes(void *dst, size_t dst_cap, const void *src, size_t len)

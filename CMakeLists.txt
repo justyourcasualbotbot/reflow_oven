@@ -89,7 +89,9 @@ target_link_libraries(reflow_drivers
 add_library(reflow_core STATIC
     src/app/app_api.c
     src/systems/temp_sampling/temp_sampling.c
-    src/systems/safety_monitor/safety_monitor.c)
+    src/systems/safety_monitor/safety_monitor.c
+    src/systems/oven_control/profile_engine.c
+    src/systems/oven_control/oven_control.c)
 target_include_directories(reflow_core
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include/user"
@@ -99,7 +101,8 @@ target_include_directories(reflow_core
         "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/oven_control")
 target_link_libraries(reflow_core
     PUBLIC ws-error-embedded-c
     PRIVATE reflow_warnings ws_board reflow_drivers ws-driver-max31855 ws-bus-embedded-c)
@@ -222,6 +225,22 @@ else()
         unity)
     add_test(NAME safety_monitor_test COMMAND safety_monitor_test)
     set_tests_properties(safety_monitor_test PROPERTIES TIMEOUT 10)
+
+    foreach(_t profile_engine_test oven_control_test)
+        add_executable(${_t} tests/${_t}.c)
+        target_include_directories(${_t} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
+            "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/oven_control")
+        target_link_libraries(${_t} PRIVATE reflow_warnings
+            reflow_core
+            ws-bus-embedded-c
+            unity)
+        add_test(NAME ${_t} COMMAND ${_t})
+        set_tests_properties(${_t} PROPERTIES TIMEOUT 10)
+    endforeach()
 
     add_executable(sensing_safety_integration_test
         tests/sensing_safety_integration_test.c)

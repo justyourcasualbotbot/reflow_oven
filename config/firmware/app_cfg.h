@@ -41,4 +41,22 @@
 #define WS_CFG_HEATER_MIN_ON_MS 100u
 #define WS_CFG_HEATER_COMMAND_TIMEOUT_MS 3000u /* 3 missed 1 Hz control updates */
 
+/* Reflow profile limits (lead decision, 2026-12-27). */
+#define WS_CFG_PROFILE_MAX_TARGET_CENTI_C 25000
+#define WS_CFG_PROFILE_MIN_RAMP_CENTI_C_PER_S 10u /* bounds how long a run can take */
+#define WS_CFG_PROFILE_MAX_RAMP_CENTI_C_PER_S 300u
+#define WS_CFG_PROFILE_MAX_HOLD_S 600u
+#define WS_CFG_PROFILE_ARRIVE_TOL_CENTI_C 500 /* a hold starts this close to the target */
+#define WS_CFG_PROFILE_ARRIVE_TIMEOUT_MS 120000u /* lateness that aborts the run */
+#define WS_CFG_PROFILE_COOL_DONE_CENTI_C 5000
+#define WS_CFG_PROFILE_COOL_TIMEOUT_MS 3600000u
+
+/* A valid profile must never ask for something that trips the safety monitor. */
+#if WS_CFG_PROFILE_MAX_TARGET_CENTI_C >= WS_CFG_SAFETY_MAX_TEMP_CENTI_C
+#error "profile target limit must stay below the F4 overtemp trip"
+#endif
+#if (WS_CFG_PROFILE_MAX_RAMP_CENTI_C_PER_S * 60) >= WS_CFG_SAFETY_RUNAWAY_CENTI_C_PER_MIN
+#error "profile ramp limit must stay below the F3 runaway trip"
+#endif
+
 #endif /* WS_APP_CFG_H */
