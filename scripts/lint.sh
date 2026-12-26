@@ -26,10 +26,8 @@ fi
 
 for preset in host-debug host-disco-debug; do
     db="build/$preset/compile_commands.json"
-    if [ ! -f "$db" ]; then
-        echo "[lint] $db missing — building $preset first"
-        scripts/build.sh "$preset"
-    fi
+    # Always refresh it: a leftover from before a CMake or deps.json change gives false errors.
+    cmake --preset "$preset" >/dev/null || { echo "lint.sh: error: cannot configure $preset" >&2; exit 1; }
     [ -f "$db" ] || { echo "lint.sh: error: $db missing" >&2; exit 1; }
 done
 command -v clang-tidy >/dev/null 2>&1 || { echo "lint.sh: error: clang-tidy not found" >&2; exit 2; }
