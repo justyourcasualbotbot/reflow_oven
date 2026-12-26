@@ -4,7 +4,8 @@
 #   1. Validates deps.json strictly against schemas/deps.schema.json (fails fast
 #      naming the offending field; git submodules are disallowed).
 #   2. Appends search_paths verbatim to CMAKE_PREFIX_PATH.
-#   3. Links every pinned dependency from $WS_ROOT/ws-libs/<name>/ when $WS_ROOT
+#   3. Links every pinned dependency from $WS_ROOT/ws-cache/libs/<name>/<pin>/ (falling back
+#      to the single checkout in $WS_ROOT/ws-libs/<name>/) when $WS_ROOT
 #      is set (failing loudly with "run sync" if unsynced, and verifying the
 #      checked-out commit matches the manifest pin). When $WS_ROOT is unset
 #      (clean CI), fetches into ${CMAKE_BINARY_DIR}/_deps/<name> — never into
@@ -280,10 +281,16 @@ endfunction()
 
 function(_reflow_resolve_entry name url pin)
     if(_ws_root_env)
-        set(_synced "${_ws_root_env}/ws-libs/${name}")
+        # Prefer the per-version checkout: projects pinning different versions do not collide there.
+        # Fall back to the single legacy checkout, which only matches the last synced pin.
+        string(REPLACE "/" "_" _pin_dir "${pin}")
+        set(_synced "${_ws_root_env}/ws-cache/libs/${name}/${_pin_dir}")
+        if(NOT EXISTS "${_synced}")
+            set(_synced "${_ws_root_env}/ws-libs/${name}")
+        endif()
         if(NOT EXISTS "${_synced}")
             message(FATAL_ERROR
-                "deps.json: '${name}' @ '${pin}' is missing from ${_ws_root_env}/ws-libs/. "
+                "deps.json: '${name}' @ '${pin}' is missing from ${_ws_root_env}/ws-cache/libs/ and ws-libs/. "
                 "Run '$WS_ROOT/ws-tools/sync.sh deps.json' before configuring.")
         endif()
         _reflow_verify_git_pin("${name}" "${_synced}" "${pin}")
