@@ -243,6 +243,14 @@
 - **Depends:** P3.S1.T2.
 - **Learn:** keep what the board knows (pins) apart from what the chip knows (its data format), and the chip half can be reused anywhere.
 
+**P3.S1.T4 — audit hardening**
+- **Deliverable:** the smaller findings of the full-repo audit: a sanitizer test build; static analysis of target-only code; `-Werror` on our code only; a fixed CI toolchain; the board's real crystal frequency for `SystemCoreClockUpdate()`; `isystem.h`, `user_api.h` and a generated `user_types.h` matching the current specs; latched faults that survive an app restart.
+- **Outputs:** `CMakeLists.txt`, `CMakePresets.json`, `cmake/**`, `scripts/**`, `.github/workflows/ci.yml`, `include/**`, `src/**`, tests; upstream `ws-workspaces/stm32` `v0.2.0`.
+- **Tests:** all host suites on four presets (`host-asan` runs them under the address and undefined-behaviour sanitizers); on target, repeat `S3-HW-3` (`docs/test_guide.md`).
+- **Not included:** `ws_app_run_scheduler()` from the spec's `user_api.h` arrives with FreeRTOS, because until then it would have nothing to start.
+- **Depends:** P3.S1.T3.
+- **Learn:** a fault you can clear by restarting is not latched.
+
 ### S3.2 Control system
 
 **P3.S2.T1 — profile engine & built-in/RAM profiles**

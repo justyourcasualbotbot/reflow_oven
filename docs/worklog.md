@@ -289,3 +289,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/test_guide.md (S3-HW-3)
 - commit: see branch P3.S1.T3-shared-max31855-driver
 - notes: ws-hal-stm32f7-embedded-c v0.6.0 is the same commit the bench check used (1225a43), so nothing changed after the test. `ws-tools` `sync.sh` now also keeps one checkout per pinned version in `$WS_ROOT/ws-cache/libs/`, and the project's CMake uses those first. max31855 is listed as bench-verified in the `ws-drivers-embedded-c` catalog.
+
+## P3.S1.T4 — audit hardening
+- date: 2026-12-26
+- outcome: done-with-notes (all host gates pass; repeat of S3-HW-3 on the bench pending, so the branch is not merged)
+- tests: 8/8 Unity suites on host-debug, host-release, host-disco-debug and host-asan; clang-tidy 0 findings on host and target code; all target presets build; deliberate faults in the latch, the restart handling, the config checks and the header generator were each caught, and planted bugs were found by the sanitizers and by the target lint
+- handoff: docs/test_guide.md (S3-HW-3)
+- commit: see branch P3.S1.T4-audit-hardening
+- notes: safety_monitor used to drop latched faults when the app restarted; they now stay until ResetFault or an MCU reset. `initialize()` can be repeated on the same bus or a reset one, is refused while the system runs, and leaves the heater OFF when it fails. `ws_app_start()` takes no argument and `ws_app_panic()` never returns, as in embedded_c_tech_spec.md §8.1. `user_types.h` is generated; edit `include/system/reflow_types.h` instead. base_tech_spec.md now allows collection repositories (lead decision).
