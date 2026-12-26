@@ -4,7 +4,7 @@
 #   Gate 1 (build):  scripts/build.sh all (host-debug, host-release, host-disco-debug,
 #                    target-debug/release [NUCLEO-F767ZI], target-disco-debug/release
 #                    [STM32F746G-DISCO] + Gate-1 flash/RAM budget enforcement)
-#   Gate 2 (unit):   scripts/test.sh (Unity host tests + standalone base libs)
+#   Gate 2 (unit):   scripts/test.sh (Unity host tests)
 #                    + scripts/lint.sh + scripts/format.sh --check
 #   Gate 3 / Gate 4: hardware-attached / lead sign-off (not run in blind CI)
 
@@ -35,7 +35,7 @@ jobs:
       - name: "Gate 1: build host + target presets and check flash/RAM budgets"
         run: docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e WS_WORKSPACE=stm32 ws-workspaces-stm32:latest bash scripts/build.sh all
 
-      - name: "Gate 2: unit tests (host + base libs)"
+      - name: "Gate 2: unit tests (host)"
         run: docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e WS_WORKSPACE=stm32 ws-workspaces-stm32:latest bash scripts/test.sh
 
       - name: "Gate 2: static analysis (clang-tidy)"

@@ -39,7 +39,7 @@ command -v clang-format >/dev/null 2>&1 || {
 }
 
 mapfile -t files < <(
-    find app src include config boards tests libs/base \
+    find app src include config boards tests \
         -type f \( -name '*.c' -o -name '*.h' \) 2>/dev/null | sort -u
 )
 

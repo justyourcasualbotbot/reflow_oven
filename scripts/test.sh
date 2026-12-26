@@ -2,8 +2,8 @@
 # scripts/test.sh — canonical test entry for reflow_oven.
 #
 # Usage: scripts/test.sh [--on-target | --sim | --sim-demo]
-#   Host tier (default): builds host-debug & host-release, runs Unity CTest suites
-#   for both, and runs standalone host test suites for workshop base libraries.
+#   Host tier (default): builds host-debug, host-release & host-disco-debug and runs the
+#   Unity CTest suites for each. Base libraries are tested in their own repositories.
 #   --on-target: additionally probes/flashes target-debug ELF via OpenOCD when attached.
 #   --sim:       builds host-debug and launches the interactive human simulation harness.
 #   --sim-demo:  builds host-debug and runs the non-interactive guided simulation trace.
@@ -55,44 +55,7 @@ for p in host-debug host-release host-disco-debug; do
     ctest --preset "$p"
 done
 
-# Standalone workshop base-library suites (built out-of-tree under /tmp).
-ws_root="${WS_ROOT:-$HOME/ws}"
-if [ -d libs/base/ws-error-embedded-c ]; then
-    echo "[test] standalone base libs"
-    tmp_root="$(mktemp -d)"
-    trap 'rm -rf "$tmp_root"' EXIT
-
-    cmake -S libs/base/ws-error-embedded-c -B "$tmp_root/ws-error" -G Ninja >/dev/null
-    cmake --build "$tmp_root/ws-error" >/dev/null
-    ctest --test-dir "$tmp_root/ws-error" --output-on-failure
-
-    if [ -d libs/base/ws-bus-embedded-c ]; then
-        cmake -S libs/base/ws-bus-embedded-c -B "$tmp_root/ws-bus" -G Ninja \
-            -DWS_ERROR_DIR="$(pwd)/libs/base/ws-error-embedded-c" >/dev/null
-        cmake --build "$tmp_root/ws-bus" >/dev/null
-        ctest --test-dir "$tmp_root/ws-bus" --output-on-failure
-    fi
-
-    if [ -d libs/base/ws-hal-stm32f7-embedded-c ]; then
-        cmsis_args=()
-        for base in "$ws_root/ws-libs" "$(pwd)/build/target-debug/_deps" "$(pwd)/build/target-release/_deps"; do
-            if [ -d "$base/cmsis_device_f7/Include" ] && [ -d "$base/CMSIS_6/CMSIS/Core/Include" ]; then
-                cmsis_args=(-DCMSIS_INCLUDE_DIRS="$base/cmsis_device_f7/Include;$base/CMSIS_6/CMSIS/Core/Include")
-                break
-            elif [ -d "$base/cmsis_device_f7-src/Include" ] && [ -d "$base/CMSIS_6-src/CMSIS/Core/Include" ]; then
-                cmsis_args=(-DCMSIS_INCLUDE_DIRS="$base/cmsis_device_f7-src/Include;$base/CMSIS_6-src/CMSIS/Core/Include")
-                break
-            fi
-        done
-        cmake -S libs/base/ws-hal-stm32f7-embedded-c -B "$tmp_root/ws-hal" -G Ninja \
-            -DWS_ERROR_DIR="$(pwd)/libs/base/ws-error-embedded-c" \
-            "${cmsis_args[@]}" >/dev/null
-        cmake --build "$tmp_root/ws-hal" >/dev/null
-        ctest --test-dir "$tmp_root/ws-hal" --output-on-failure
-    fi
-fi
-
-echo "[test] host tier: project + base-lib suites green"
+echo "[test] host tier: project suites green (base libraries are tested by their own repos)"
 
 if [ "$on_target" -eq 1 ]; then
     cfg=""
