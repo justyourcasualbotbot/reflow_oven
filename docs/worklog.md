@@ -257,3 +257,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/test_guide.md (S3-HW-1, S3-HW-2)
 - commit: see branch P3.S1.T2-heater-safety-interlock
 - notes: `ws_board` is now the only owner of the SSR pin; `force_off` latches until `safety_monitor` releases it; duty must be refreshed every 3 s; IWDG (1 s nominal) and CPU fault handlers added; F15/F16 limits are provisional until tuned on the dummy load; the watchdog does NOT cover a debugger halt. deps.json pins unreleased library commits until their PRs merge and are tagged. `Dependencies.cmake` now prefers per-version checkouts in `$WS_ROOT/ws-cache/libs/`. `test.sh` no longer claims base-library suites that did not run.
+
+## P3.S1.T2 (review follow-up) — F16 window, re-init, and dependency lookup
+- date: 2026-12-26
+- outcome: done-with-notes (same open items as the entry above)
+- tests: 8/8 Unity suites on all three host presets; clang-tidy 0 findings; all target presets build; undoing each new fix makes a test fail; `Dependencies.cmake` checked with tag, commit and branch pins, and with libraries listed in the wrong order
+- handoff: docs/test_guide.md (S3-HW-1, S3-HW-2)
+- commit: see branch P3.S1.T2-heater-safety-interlock
+- notes: F16 now measures over a full 120 s sliding window, so 0.25 C/s is caught at any phase. Re-initialising `heater_output` applies the longer of the old and new minimum off times. `Dependencies.cmake` accepts branch pins again and loads `ws-io-embedded-c` right after `ws-error-embedded-c`.

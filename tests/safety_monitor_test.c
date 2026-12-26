@@ -677,16 +677,48 @@ static void test_f16_uncommanded_heat(void)
 /* A small oven on a shorted SSR can climb slower than any short window would notice. */
 static void test_f16_catches_a_slow_steady_climb(void)
 {
-    s_restart_with(&k_plausibility_cfg);
-    ws_temp_centi_c_t temp = 2500;
-    uint32_t seconds = 0u;
-    while (seconds < 600u && ws_safety_monitor_active_mask(&s_safety) == 0u) {
-        temp += 35; /* 0.35 C/s */
-        s_run_second(temp, 0u);
-        seconds += 1u;
+    /* 0.25 C/s is the slowest climb app_cfg.h promises to catch. */
+    static const ws_temp_centi_c_t k_rates[] = { 25, 26, 35, 60, 100 };
+    for (size_t i = 0u; i < (sizeof(k_rates) / sizeof(k_rates[0])); ++i) {
+        s_restart_with(&k_plausibility_cfg);
+        ws_temp_centi_c_t temp = 2500;
+        uint32_t seconds = 0u;
+        while (seconds < 600u && ws_safety_monitor_active_mask(&s_safety) == 0u) {
+            temp += k_rates[i];
+            s_run_second(temp, 0u);
+            seconds += 1u;
+        }
+        TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_UNCOMMANDED_HEAT));
+        TEST_ASSERT_TRUE(temp < 13000); /* long before the 280 C limit */
     }
-    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_UNCOMMANDED_HEAT));
-    TEST_ASSERT_TRUE(temp < 10000); /* long before the 280 C limit */
+}
+
+/* A 30 C rise that just fits the window counts in full, wherever it falls between two anchors. */
+static void test_f16_slow_burst_is_caught_at_any_phase(void)
+{
+    for (uint32_t phase = 0u; phase < 20u; ++phase) {
+        s_restart_with(&k_plausibility_cfg);
+        for (uint32_t s = 0u; s < 200u + phase; ++s) {
+            s_run_second(2500, 0u);
+        }
+        TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+        for (int32_t s = 1; s <= 118; ++s) {
+            s_run_second(2500 + ((3000 * s) / 118), 0u);
+        }
+        TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_UNCOMMANDED_HEAT));
+    }
+}
+
+/* A slow drift, such as a warming workshop or a neighbouring heat source, is not a fault. */
+static void test_f16_ignores_a_slow_drift(void)
+{
+    s_restart_with(&k_plausibility_cfg);
+    ws_temp_centi_c_t temp = 2000;
+    for (uint32_t s = 0u; s < 900u; ++s) {
+        temp += 15; /* 0.15 C/s */
+        s_run_second(temp, 0u);
+    }
+    TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
 }
 
 /* The same burst must trip wherever it falls relative to the sampling of the window. */
@@ -781,6 +813,8 @@ int main(void)
     RUN_TEST(test_f15_quiet_on_real_ramps_and_holds);
     RUN_TEST(test_f16_uncommanded_heat);
     RUN_TEST(test_f16_catches_a_slow_steady_climb);
+    RUN_TEST(test_f16_slow_burst_is_caught_at_any_phase);
+    RUN_TEST(test_f16_ignores_a_slow_drift);
     RUN_TEST(test_f16_burst_is_caught_at_any_phase);
     RUN_TEST(test_f16_still_armed_after_a_month_idle);
     RUN_TEST(test_restart_holds_output_for_a_new_sample);

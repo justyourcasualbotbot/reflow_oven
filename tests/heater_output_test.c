@@ -580,6 +580,27 @@ static void test_reinit_stops_the_old_tick_and_sink(void)
     TEST_ASSERT_FALSE(old_sink.level);
 }
 
+/* Switching to a config with a longer minimum off time must not skip it. */
+static void test_reinit_applies_a_longer_min_off(void)
+{
+    s_ssr_sink_t sink = { 0 };
+    ws_heater_output_t out = { 0 };
+    ws_heater_output_cfg_t cfg = s_test_cfg(&sink);
+    cfg.min_off_ms = 0u;
+    TEST_ASSERT_TRUE(WS_OK(ws_heater_output_init(&out, &cfg)));
+    ws_heater_output_release(&out);
+    TEST_ASSERT_TRUE(WS_OK(ws_heater_output_set_duty(&out, 1000u)));
+    TEST_ASSERT_TRUE(WS_OK(ws_heater_output_enable(&out, true)));
+    ws_heater_output_tick(&out);
+    TEST_ASSERT_TRUE(sink.level);
+
+    cfg.min_off_ms = 200u;
+    TEST_ASSERT_TRUE(WS_OK(ws_heater_output_init(&out, &cfg)));
+    ws_heater_output_state_t st = { 0 };
+    TEST_ASSERT_TRUE(WS_OK(ws_heater_output_get_state(&out, &st)));
+    TEST_ASSERT_EQUAL_UINT32(200u, st.min_off_remaining_ms);
+}
+
 static void test_invalid_configs_and_uninitialized_rejected(void)
 {
     ws_heater_output_t out = { 0 };
@@ -667,6 +688,7 @@ int main(void)
     RUN_TEST(test_command_timeout_drops_a_frozen_controller);
     RUN_TEST(test_tick_hooks_and_lock_balance);
     RUN_TEST(test_reinit_stops_the_old_tick_and_sink);
+    RUN_TEST(test_reinit_applies_a_longer_min_off);
     RUN_TEST(test_invalid_configs_and_uninitialized_rejected);
     return UNITY_END();
 }

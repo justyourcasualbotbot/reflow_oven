@@ -309,16 +309,6 @@ static void s_check_uncommanded_heat(ws_safety_monitor_t *sys, ws_temp_centi_c_t
         sys->idle_grace_over = true;
     }
 
-    const uint32_t spacing_ms = sys->cfg.idle_rise_window_ms / WS_SAFETY_IDLE_ANCHORS;
-    if (sys->idle_anchor_count == 0u || (uint32_t)(sample_ms - sys->idle_anchor_ms) >= spacing_ms) {
-        sys->idle_anchor_centi_c[sys->idle_anchor_next] = temp;
-        sys->idle_anchor_next = (uint8_t)((sys->idle_anchor_next + 1u) % WS_SAFETY_IDLE_ANCHORS);
-        if (sys->idle_anchor_count < WS_SAFETY_IDLE_ANCHORS) {
-            sys->idle_anchor_count += 1u;
-        }
-        sys->idle_anchor_ms = sample_ms;
-    }
-
     ws_temp_centi_c_t coolest = temp;
     for (uint8_t i = 1u; i <= sys->idle_anchor_count; ++i) {
         const uint8_t slot = (uint8_t)((sys->idle_anchor_next + WS_SAFETY_IDLE_ANCHORS - i) %
@@ -331,6 +321,21 @@ static void s_check_uncommanded_heat(ws_safety_monitor_t *sys, ws_temp_centi_c_t
     if (rise >= (int64_t)sys->cfg.idle_rise_max_centi_c) {
         s_raise_fault(sys, WS_FAULT_UNCOMMANDED_HEAT, true, (int32_t)rise, now_ms);
         sys->idle_anchor_count = 0u; /* after a reset, measure from here */
+        return;
+    }
+
+    /* Compare first, then replace the oldest anchor. With the window split into one part fewer
+     * than there are anchors, the oldest one is always at least a full window old by then. */
+    const uint32_t parts = WS_SAFETY_IDLE_ANCHORS - 1u;
+    const uint32_t spacing_ms = (sys->cfg.idle_rise_window_ms / parts) +
+                                (((sys->cfg.idle_rise_window_ms % parts) != 0u) ? 1u : 0u);
+    if (sys->idle_anchor_count == 0u || (uint32_t)(sample_ms - sys->idle_anchor_ms) >= spacing_ms) {
+        sys->idle_anchor_centi_c[sys->idle_anchor_next] = temp;
+        sys->idle_anchor_next = (uint8_t)((sys->idle_anchor_next + 1u) % WS_SAFETY_IDLE_ANCHORS);
+        if (sys->idle_anchor_count < WS_SAFETY_IDLE_ANCHORS) {
+            sys->idle_anchor_count += 1u;
+        }
+        sys->idle_anchor_ms = sample_ms;
     }
 }
 

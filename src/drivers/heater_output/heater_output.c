@@ -144,9 +144,18 @@ ws_heater_output_error_t ws_heater_output_init(ws_heater_output_t *out,
     }
 
     /* Shut a live instance down through its old hooks before replacing them. */
-    const bool was_live = out->st.initialized;
-    ws_heater_output_force_off(out);
-    const uint32_t min_off_remaining_ms = was_live ? out->st.min_off_remaining_ms : 0u;
+    uint32_t min_off_remaining_ms = 0u;
+    if (out->st.initialized) {
+        const uint32_t old_key = s_lock(out);
+        const bool was_on = out->st.ssr_on;
+        out->st.inhibited = true;
+        s_shut_down(out);
+        min_off_remaining_ms = out->st.min_off_remaining_ms;
+        if (was_on && min_off_remaining_ms < cfg->min_off_ms) {
+            min_off_remaining_ms = cfg->min_off_ms; /* the new config may ask for longer */
+        }
+        s_unlock(out, old_key);
+    }
 
     const uint32_t key = (cfg->lock != NULL) ? cfg->lock() : 0u;
     *out = (ws_heater_output_t){
