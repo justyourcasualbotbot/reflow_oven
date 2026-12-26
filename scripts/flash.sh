@@ -62,7 +62,17 @@ done
 command -v openocd >/dev/null 2>&1 || die "openocd not on PATH"
 
 if ! probe_out="$(openocd -f "$cfg" -c 'init; shutdown' 2>&1)"; then
-    echo "flash.sh: error: no device attached (OpenOCD could not reach ST-Link)" >&2
+    # ST-Link runs from USB, the STM32 may not: tell "no board" apart from "board without power".
+    volts="$(sed -n 's/.*Target voltage: \([0-9.]*\).*/\1/p' <<<"$probe_out" | head -n 1)"
+    if [ -n "$volts" ] && awk -v v="$volts" 'BEGIN { exit !(v < 2.7) }'; then
+        echo "flash.sh: error: ST-Link found, but the STM32 has no power (target voltage $volts V, expected about 3.3 V)" >&2
+        echo "flash.sh:   JP3 on E5V: unplug USB, switch the bench supply on, check green LD6, then plug USB back in." >&2
+        echo "flash.sh:   LD6 already on: check that JP5 (IDD) is fitted." >&2
+    elif [ -n "$volts" ]; then
+        echo "flash.sh: error: ST-Link found and the STM32 has power ($volts V), but it does not respond" >&2
+    else
+        echo "flash.sh: error: no device attached (OpenOCD could not reach ST-Link)" >&2
+    fi
     printf '%s\n' "$probe_out" | tail -n 8 | sed 's/^/flash.sh:   openocd: /' >&2
     exit 1
 fi
