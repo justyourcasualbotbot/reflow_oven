@@ -49,7 +49,7 @@ void setUp(void)
     ws_spi_fake_set_on_transfer(WS_BOARD_MAX31855_SPI, s_on_spi_transfer, NULL);
     ws_iwdg_fake_reset();
     ws_system_fake_reset();
-    TEST_ASSERT_TRUE(WS_OK(ws_app_start("config/firmware/app_cfg.h")));
+    TEST_ASSERT_TRUE(WS_OK(ws_app_start()));
 }
 
 void tearDown(void)

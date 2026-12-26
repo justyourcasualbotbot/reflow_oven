@@ -1,26 +1,28 @@
 # cmake/generate_user_types.cmake
 #
-# PLACEHOLDER (task P0.S2.T1) — real generation arrives with the systems layer.
+# Assembles <build>/generated/include/user/user_types.h (embedded_c_tech_spec.md §8.5), so user code
+# gets the types it needs without being able to see include/system/.
 #
-# Family rule (embedded_c_tech_spec §8.5): user_types.h is assembled at build
-# time from the systems' *_types.h headers ("single source of truth: one line
-# per system") into the generated include directory, and the app target
-# depends on the generated artifact. Until those headers exist,
-# include/user/user_types.h is a checked-in minimal placeholder and this
-# script only verifies that it is present.
-#
-# Usage:
-#   cmake -DREFLOW_USER_TYPES=<path> -P cmake/generate_user_types.cmake
-#
-# (The future wiring is a custom command calling this script with -DOUT=...
-# and a list of the systems' type headers, see the spec.)
+# To expose a header, list it here. It may include only the C standard headers, <ws/error/error.h>
+# and <ws/time/time.h>, and it needs a named include guard; the build stops if it breaks a rule.
+set(WS_USER_TYPE_HEADERS
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/system/reflow_types.h")
 
-if(NOT DEFINED REFLOW_USER_TYPES OR REFLOW_USER_TYPES STREQUAL "")
-  set(REFLOW_USER_TYPES "${CMAKE_CURRENT_LIST_DIR}/../include/user/user_types.h")
-endif()
+set(REFLOW_USER_TYPES_DIR "${CMAKE_BINARY_DIR}/generated/include/user")
+set(_user_types_out "${REFLOW_USER_TYPES_DIR}/user_types.h")
+set(_user_types_script "${CMAKE_CURRENT_LIST_DIR}/assemble_user_types.cmake")
+file(MAKE_DIRECTORY "${REFLOW_USER_TYPES_DIR}")
 
-if(NOT EXISTS "${REFLOW_USER_TYPES}")
-  message(FATAL_ERROR "generate_user_types: user_types.h missing: ${REFLOW_USER_TYPES}")
-endif()
+add_custom_command(
+    OUTPUT "${_user_types_out}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DOUT=${_user_types_out}"
+        "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DHEADERS=${WS_USER_TYPE_HEADERS}"
+        -P "${_user_types_script}"
+    DEPENDS ${WS_USER_TYPE_HEADERS} "${_user_types_script}" "${CMAKE_CURRENT_LIST_FILE}"
+    COMMENT "Generating user_types.h"
+    VERBATIM)
 
-message(STATUS "generate_user_types: placeholder OK (${REFLOW_USER_TYPES}) — generation not yet wired")
+# Every target that includes user_api.h must depend on this.
+add_custom_target(user_types DEPENDS "${_user_types_out}")

@@ -169,8 +169,9 @@ void setUp(void)
         .sensor_stale_timeout_ms = 1000u,
         .output_timeout_ms = 5000u,
     };
+    s_safety = (ws_safety_monitor_t){ 0 };
     TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_setup(&s_safety, &cfg)));
-    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, NULL, NULL, 0u)));
     TEST_ASSERT_FALSE(s_ssr_on); /* Default-off verified on init */
     TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->start(&s_safety)));
     s_drain_observer();
@@ -522,8 +523,9 @@ static const ws_safety_cfg_t k_plausibility_cfg = {
 static void s_restart_with(const ws_safety_cfg_t *cfg)
 {
     TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+    s_safety = (ws_safety_monitor_t){ 0 };
     TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_setup(&s_safety, cfg)));
-    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, NULL, NULL, 0u)));
     TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->start(&s_safety)));
 }
 
@@ -778,9 +780,176 @@ static void test_restart_holds_output_for_a_new_sample(void)
     TEST_ASSERT_FALSE(s_ssr_on);
 }
 
+static void test_latched_fault_survives_an_app_restart(void)
+{
+    /* Runaway (needs ResetFault) plus an open thermocouple (does not). */
+    s_pub_window(true, 80u);
+    s_pub_sample(5000, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    s_sim_us = UINT64_C(1000000);
+    s_pub_sample(5600, WS_TEMP_VALID, 0u);
+    s_pub_sample(0, WS_TEMP_FAULT_OPEN, 0x01u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_OPEN));
+
+    /* Restart twice, the way ws_app_stop() and ws_app_start() do it. */
+    const ws_safety_cfg_t cfg = s_safety.cfg;
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->stop(&s_safety)));
+        TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+        TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, &cfg, NULL, 0u)));
+        TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->start(&s_safety)));
+        TEST_ASSERT_EQUAL_INT(WS_HEALTH_DEGRADED, s_safety.vtable->health(&s_safety).state);
+    }
+
+    /* Good readings and ClearFault are not enough. The open-sensor fault did not carry over. */
+    s_ssr_on = true;
+    s_pub_sample(2500, WS_TEMP_VALID, 0u);
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_NONE, WS_ROLE_ADMIN);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_EQUAL_HEX16(1u << WS_FAULT_RUNAWAY_DETECTED,
+                            ws_safety_monitor_active_mask(&s_safety));
+    TEST_ASSERT_TRUE(ws_safety_monitor_requires_reset(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_output_allowed(&s_safety));
+    TEST_ASSERT_FALSE(s_ssr_on);
+
+    s_send_fault_cmd(WS_CMD_RESET_FAULT, WS_FAULT_RUNAWAY_DETECTED, WS_ROLE_ADMIN);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+}
+
+static void test_initialize_again_on_a_live_bus(void)
+{
+    const ws_isystem_t *vt = s_safety.vtable;
+    const ws_safety_cfg_t cfg = s_safety.cfg;
+
+    /* Refused while running, and the running monitor keeps working. */
+    TEST_ASSERT_EQUAL_INT(WS_SYSTEM_INVALID_STATE, vt->initialize(&s_safety, &cfg, NULL, 0u).code);
+    TEST_ASSERT_TRUE(WS_FAILED(ws_safety_monitor_setup(&s_safety, &cfg)));
+
+    /* The bus is not reset here: with a config, without one, and after a separate setup(). */
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        TEST_ASSERT_TRUE(WS_OK(vt->stop(&s_safety)));
+        if (i == 2u) {
+            TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_setup(&s_safety, &cfg)));
+        }
+        TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_safety, (i == 0u) ? &cfg : NULL, NULL, 0u)));
+        TEST_ASSERT_TRUE(WS_OK(vt->start(&s_safety)));
+        s_pub_sample(2500, WS_TEMP_VALID, 0u);
+        TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+        TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+    }
+
+    /* The bus was reset, but no new config was given: it must attach again. */
+    TEST_ASSERT_TRUE(WS_OK(vt->stop(&s_safety)));
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_safety, NULL, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_OK(vt->start(&s_safety)));
+    s_pub_sample(2500, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+}
+
+static void test_failed_initialize_leaves_the_output_off(void)
+{
+    const ws_isystem_t *vt = s_safety.vtable;
+    ws_safety_cfg_t bad = s_safety.cfg;
+    ws_bus_t other = { 0 };
+    TEST_ASSERT_TRUE(WS_OK(vt->stop(&s_safety)));
+
+    s_ssr_on = true;
+    bad.max_temp_centi_c = 0;
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(&s_safety, &bad, NULL, 0u)));
+    TEST_ASSERT_FALSE(s_ssr_on);
+
+    /* The first bus still points at the queue, so moving to another one is refused. */
+    s_ssr_on = true;
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&other, &k_bus_cfg)));
+    bad = s_safety.cfg;
+    bad.bus = &other;
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(&s_safety, &bad, NULL, 0u)));
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_EQUAL_PTR(&s_bus, s_safety.cfg.bus);
+
+    /* A failed initialize cannot be started, even though an earlier one worked. */
+    TEST_ASSERT_TRUE(WS_FAILED(vt->start(&s_safety)));
+    TEST_ASSERT_EQUAL_INT(WS_HEALTH_FAILED, vt->health(&s_safety).state);
+
+    /* The same when another queue already owns ResetFault on the new bus. */
+    ws_queue_t thief = { 0 };
+    WS_BUS_QUEUE_STORAGE(thief_store, 2u, 32u);
+    const ws_queue_cfg_t thief_cfg = { .depth = 2u, .payload_size = 32u, .storage = &thief_store };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_subscribe(&s_bus, &thief_cfg, &thief)));
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_register_command(&s_bus, WS_CMD_RESET_FAULT, &thief)));
+    s_ssr_on = true;
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(&s_safety, NULL, NULL, 0u)));
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_TRUE(WS_FAILED(vt->start(&s_safety)));
+
+    /* Stray bits are not faults, and nothing could ever clear them. */
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+    s_safety.active_fault_mask = UINT16_MAX;
+    s_safety.reset_required_mask = UINT16_MAX;
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_safety, NULL, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_OK(vt->start(&s_safety)));
+    s_pub_sample(2500, WS_TEMP_VALID, 0u);
+    s_send_fault_cmd(WS_CMD_RESET_FAULT, WS_FAULT_NONE, WS_ROLE_ADMIN);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+}
+
+static void test_restart_ignores_messages_from_before_the_stop(void)
+{
+    const ws_isystem_t *vt = s_safety.vtable;
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        s_pub_window(true, 80u);
+        s_pub_sample(2500, WS_TEMP_VALID, 0u); /* fresh enough to be believed, but never read */
+        TEST_ASSERT_TRUE(WS_OK(vt->stop(&s_safety)));
+        if (i == 1u) {
+            TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_safety, NULL, NULL, 0u)));
+        }
+        TEST_ASSERT_TRUE(WS_OK(vt->start(&s_safety)));
+        TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+        TEST_ASSERT_FALSE(ws_safety_monitor_is_output_allowed(&s_safety));
+        TEST_ASSERT_FALSE(s_safety.heater_commanded_on);
+    }
+}
+
+static void test_wiped_monitor_is_refused_until_the_bus_is_reset(void)
+{
+    const ws_safety_cfg_t cfg = s_safety.cfg;
+    s_safety = (ws_safety_monitor_t){ 0 }; /* wrong: the bus still points at its queue */
+    s_ssr_on = true;
+    TEST_ASSERT_TRUE(WS_FAILED(ws_safety_monitor_vtable()->initialize(&s_safety, &cfg, NULL, 0u)));
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_vtable()->initialize(&s_safety, &cfg, NULL, 0u)));
+}
+
+static void test_initialize_takes_a_config_and_refuses_what_it_cannot_apply(void)
+{
+    /* Only one system may handle the fault commands, so this one needs its own bus. */
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+    const ws_isystem_t *vt = ws_safety_monitor_vtable();
+    ws_safety_monitor_t mon = { 0 };
+    ws_safety_cfg_t cfg = k_plausibility_cfg;
+    const uint8_t saved[1] = { 0u };
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(&mon, NULL, NULL, 0u))); /* never configured */
+    s_ssr_on = true;
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(&mon, &cfg, saved, sizeof(saved))));
+    TEST_ASSERT_FALSE(s_ssr_on); /* switched off through the config it refused */
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(NULL, &cfg, NULL, 0u)));
+    cfg.force_output_off = NULL;
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(&mon, &cfg, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&mon, &k_plausibility_cfg, NULL, 0u)));
+    TEST_ASSERT_EQUAL_INT32(28000, mon.cfg.max_temp_centi_c);
+}
+
 static void test_plausibility_config_validation(void)
 {
-    ws_safety_monitor_t mon;
+    ws_safety_monitor_t mon = { 0 };
     ws_safety_cfg_t bad = k_plausibility_cfg;
     bad.no_rise_min_centi_c = 0;
     TEST_ASSERT_TRUE(WS_FAILED(ws_safety_monitor_setup(&mon, &bad)));
@@ -818,6 +987,12 @@ int main(void)
     RUN_TEST(test_f16_burst_is_caught_at_any_phase);
     RUN_TEST(test_f16_still_armed_after_a_month_idle);
     RUN_TEST(test_restart_holds_output_for_a_new_sample);
+    RUN_TEST(test_latched_fault_survives_an_app_restart);
+    RUN_TEST(test_initialize_again_on_a_live_bus);
+    RUN_TEST(test_failed_initialize_leaves_the_output_off);
+    RUN_TEST(test_restart_ignores_messages_from_before_the_stop);
+    RUN_TEST(test_wiped_monitor_is_refused_until_the_bus_is_reset);
+    RUN_TEST(test_initialize_takes_a_config_and_refuses_what_it_cannot_apply);
     RUN_TEST(test_plausibility_config_validation);
     return UNITY_END();
 }

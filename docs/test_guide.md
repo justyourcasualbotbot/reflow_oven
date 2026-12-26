@@ -8,7 +8,7 @@
 
 | Command | Purpose |
 |---|---|
-| `scripts/test.sh` | Automated host tier: Unity suites (`host-debug`, `host-release`, `host-disco-debug`). |
+| `scripts/test.sh` | Automated host tier: Unity suites (`host-debug`, `host-release`, `host-disco-debug`, and `host-asan` with memory-error checks). |
 | `scripts/test.sh --sim` | **Interactive host simulator (`reflow_sim`)** — live REPL over the real Phase 0 stack + fake STM32F746 HAL. |
 | `scripts/test.sh --sim-demo` | **Guided host simulation walkthrough** — prints all 7 observable scenarios end-to-end. |
 | `scripts/test.sh --on-target` | Probes ST-Link via OpenOCD and flashes `target-debug` when a board is attached. |
@@ -69,8 +69,8 @@ Run `scripts/test.sh --sim` (interactive) or `scripts/test.sh --sim-demo` (full 
   1. `fault uart_stall` → verify `WS_BOARD_CONSOLE_WRITE_FAILED` (`DEGRADED`) returns cleanly after exactly `100 ms` simulated time (no hang), then run `recover uart_stall` and confirm `"console recovered"` prints on USART1.
   2. `fault uart_ore` → verify Read #1 reports `WS_UART_OVERRUN` (`DEGRADED`, ORE cleared), and Reads #2 & #3 still receive `'O'` and `'K'` (RX did **not** wedge).
   3. `fault uart_rx_err` → verify Read #1 reports `WS_UART_RX_ERROR` (corrupted byte discarded) and Read #2 delivers `'A'`.
-  4. `fault double_start` and `fault bad_start` → verify human-readable app errors (`WS_APP_ALREADY_RUNNING`, `WS_APP_CONFIG_NOT_FOUND`).
-  5. `fault panic` → verify console prints `PANIC: thermal runaway drill` and `running=NO`, then `recover app` restarts cleanly.
+  4. `fault double_start` → verify the human-readable app error (`WS_APP_ALREADY_RUNNING`).
+  5. `fault panic` → verify the console prints `PANIC: thermal runaway drill` and `stopped with an error: YES`, then `recover app` restarts cleanly.
 - **Pass criteria:** Every error names **what failed**, **severity**, and **where it came from**, and every recovery restores normal operation with zero restart artifacts.
 
 ---

@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include <reflow_queue.h>
 #include <temp_sampling.h>
 
 static const char *const k_system_name = "temp_sampling";
@@ -104,47 +105,64 @@ static void s_drain_inbound(ws_temp_sampling_t *sys)
  * ws_isystem_t vtable implementation.
  * --------------------------------------------------------------------------- */
 
-static ws_system_error_t s_sys_initialize(void *self, const char *config_path,
-                                          const char *user_overrides)
+static bool s_cfg_valid(const ws_temp_sampling_cfg_t *cfg)
 {
-    (void)config_path;
-    (void)user_overrides;
+    return cfg != NULL && cfg->bus != NULL && cfg->now_us != NULL && cfg->reader != NULL &&
+           cfg->sample_period_ms != 0u && cfg->filter_window != 0u &&
+           cfg->filter_window <= WS_TEMP_FILTER_MAX &&
+           cfg->cal_offset_centi_c >= -WS_TEMP_CAL_LIMIT_CENTI_C &&
+           cfg->cal_offset_centi_c <= WS_TEMP_CAL_LIMIT_CENTI_C && cfg->max_step_centi_c >= 0;
+}
+
+static ws_system_error_t s_init_failed(ws_temp_sampling_t *sys, const char *message)
+{
+    if (sys != NULL) {
+        sys->health = (ws_health_status_t){ .state = WS_HEALTH_FAILED, .detail = message };
+    }
+    return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL, message,
+                  "temp_sampling.initialize");
+}
+
+static ws_system_error_t s_sys_initialize(void *self, const void *cfg,
+                                          const uint8_t *user_overrides, size_t user_overrides_len)
+{
     ws_temp_sampling_t *sys = (ws_temp_sampling_t *)self;
-    if (sys == NULL || sys->cfg.bus == NULL || sys->cfg.now_us == NULL || sys->cfg.reader == NULL ||
-        sys->cfg.sample_period_ms == 0u || sys->cfg.filter_window == 0u ||
-        sys->cfg.filter_window > WS_TEMP_FILTER_MAX) {
-        return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
-                      "temp_sampling config invalid", "temp_sampling.initialize");
+    if (sys != NULL && sys->running) {
+        return WS_ERR(ws_system_error_t, WS_SYSTEM_INVALID_STATE, WS_SEVERITY_RECOVERABLE,
+                      "temp_sampling still running", "temp_sampling.initialize");
+    }
+    if (sys != NULL) {
+        sys->initialized = false; /* start() stays refused unless everything below works */
+    }
+    if (user_overrides != NULL || user_overrides_len != 0u) {
+        return s_init_failed(sys, "temp_sampling has no saved settings yet");
+    }
+    if (cfg != NULL &&
+        WS_FAILED(ws_temp_sampling_setup(sys, (const ws_temp_sampling_cfg_t *)cfg))) {
+        return s_init_failed(sys, "temp_sampling config rejected");
+    }
+    if (sys == NULL || !s_cfg_valid(&sys->cfg)) {
+        return s_init_failed(sys, "temp_sampling config invalid");
     }
 
-    if (!sys->queue_subscribed) {
-        sys->q_storage = (ws_queue_storage_t){
-            .headers = sys->q_headers,
-            .payload_lens = sys->q_lens,
-            .dispatched = sys->q_dispatched,
-            .payload_bytes = sys->q_payloads,
-        };
-        sys->inbound_queue = (ws_queue_t){ 0 };
-
-        /* Command-only inbound queue: filters != NULL, filter_count = 0. */
-        const ws_queue_cfg_t qcfg = {
-            .depth = WS_TEMP_SAMPLING_QUEUE_DEPTH,
-            .payload_size = WS_TEMP_SAMPLING_QUEUE_PAYLOAD,
-            .overflow = WS_OVERFLOW_DROP_OLDEST,
-            .filters = k_no_events,
-            .filter_count = 0u,
-            .storage = &sys->q_storage,
-        };
-        if (WS_FAILED(ws_bus_subscribe(sys->cfg.bus, &qcfg, &sys->inbound_queue))) {
-            return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
-                          "temp_sampling bus subscribe failed", "temp_sampling.initialize");
-        }
-        if (WS_FAILED(
-                ws_bus_register_command(sys->cfg.bus, WS_CMD_SET_TEMP_CAL, &sys->inbound_queue))) {
-            return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
-                          "temp_sampling command registration failed", "temp_sampling.initialize");
-        }
-        sys->queue_subscribed = true;
+    sys->q_storage = (ws_queue_storage_t){
+        .headers = sys->q_headers,
+        .payload_lens = sys->q_lens,
+        .dispatched = sys->q_dispatched,
+        .payload_bytes = sys->q_payloads,
+    };
+    /* Command-only inbound queue: filters != NULL, filter_count = 0. */
+    const ws_queue_cfg_t qcfg = {
+        .depth = WS_TEMP_SAMPLING_QUEUE_DEPTH,
+        .payload_size = WS_TEMP_SAMPLING_QUEUE_PAYLOAD,
+        .overflow = WS_OVERFLOW_DROP_OLDEST,
+        .filters = k_no_events,
+        .filter_count = 0u,
+        .storage = &sys->q_storage,
+    };
+    static const char *const k_commands[] = { WS_CMD_SET_TEMP_CAL };
+    if (!ws_queue_attach(sys->cfg.bus, &qcfg, &sys->inbound_queue, k_commands, 1u)) {
+        return s_init_failed(sys, "temp_sampling could not attach to the bus");
     }
 
     s_reset_filter(sys);
@@ -172,6 +190,7 @@ static ws_system_error_t s_sys_start(void *self)
                       "temp_sampling already running", "temp_sampling.start");
     }
 
+    ws_queue_flush(&sys->inbound_queue); /* a command from before a stop may be out of date */
     s_reset_filter(sys);
     sys->has_sampled = false;
     sys->running = true;
@@ -234,21 +253,28 @@ const ws_isystem_t *ws_temp_sampling_vtable(void)
 ws_temp_sampling_error_t ws_temp_sampling_setup(ws_temp_sampling_t *sys,
                                                 const ws_temp_sampling_cfg_t *cfg)
 {
-    if (sys == NULL || cfg == NULL || cfg->bus == NULL || cfg->now_us == NULL ||
-        cfg->reader == NULL || cfg->sample_period_ms == 0u || cfg->filter_window == 0u ||
-        cfg->filter_window > WS_TEMP_FILTER_MAX ||
-        cfg->cal_offset_centi_c < -WS_TEMP_CAL_LIMIT_CENTI_C ||
-        cfg->cal_offset_centi_c > WS_TEMP_CAL_LIMIT_CENTI_C || cfg->max_step_centi_c < 0) {
+    if (sys == NULL || !s_cfg_valid(cfg)) {
         return WS_ERR(ws_temp_sampling_error_t, WS_TEMP_SAMPLING_BAD_CONFIG,
                       WS_SEVERITY_RECOVERABLE, "invalid temp_sampling setup config",
                       "temp_sampling.setup");
     }
 
-    *sys = (ws_temp_sampling_t){
-        .vtable = &k_vtable,
-        .cfg = *cfg,
-        .health = { .state = WS_HEALTH_STOPPED, .detail = "uninitialized" },
-    };
+    if (sys->running) {
+        return WS_ERR(ws_temp_sampling_error_t, WS_TEMP_SAMPLING_BAD_CONFIG,
+                      WS_SEVERITY_RECOVERABLE, "stop temp_sampling before setup",
+                      "temp_sampling.setup");
+    }
+    if (sys->cfg.bus != cfg->bus && ws_queue_is_attached(sys->cfg.bus, &sys->inbound_queue)) {
+        return WS_ERR(ws_temp_sampling_error_t, WS_TEMP_SAMPLING_BAD_CONFIG,
+                      WS_SEVERITY_RECOVERABLE, "temp_sampling is attached to another bus",
+                      "temp_sampling.setup");
+    }
+
+    /* Leave the rest alone: the bus may still point at the queue. */
+    sys->vtable = &k_vtable;
+    sys->cfg = *cfg;
+    sys->initialized = false;
+    sys->health = (ws_health_status_t){ .state = WS_HEALTH_STOPPED, .detail = "uninitialized" };
     return WS_ERR_OK(ws_temp_sampling_error_t);
 }
 

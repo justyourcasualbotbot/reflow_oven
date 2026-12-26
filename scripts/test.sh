@@ -2,7 +2,8 @@
 # scripts/test.sh — canonical test entry for reflow_oven.
 #
 # Usage: scripts/test.sh [--on-target | --sim | --sim-demo]
-#   Host tier (default): builds host-debug, host-release & host-disco-debug and runs the
+#   Host tier (default): builds host-debug, host-release, host-disco-debug and host-asan (address
+#   and undefined-behaviour sanitizers) and runs the
 #   Unity CTest suites for each. Base libraries are tested in their own repositories.
 #   --on-target: additionally probes/flashes target-debug ELF via OpenOCD when attached.
 #   --sim:       builds host-debug and launches the interactive human simulation harness.
@@ -49,7 +50,7 @@ if [ -n "$sim_mode" ]; then
     exec ./build/host-debug/reflow_sim
 fi
 
-for p in host-debug host-release host-disco-debug; do
+for p in host-debug host-release host-disco-debug host-asan; do
     scripts/build.sh "$p"
     echo "[test] ctest --preset $p"
     ctest --preset "$p"

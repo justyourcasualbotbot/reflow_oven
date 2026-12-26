@@ -46,6 +46,20 @@
       }
     },
     {
+      "name": "host-asan",
+      "displayName": "Host debug build with sanitizers (NUCLEO-F767ZI)",
+      "description": "Native host build that stops a test on any memory error or undefined behaviour",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-host.cmake",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer",
+        "REFLOW_BOARD": "nucleo_f767zi"
+      }
+    },
+    {
       "name": "target-debug",
       "displayName": "Target NUCLEO-F767ZI debug build",
       "description": "Cross-compiled ARM Cortex-M7 (STM32F767ZIT6, fpv5-sp-d16) debug firmware ELF",
@@ -116,6 +130,7 @@
     { "name": "host-debug", "configurePreset": "host-debug" },
     { "name": "host-release", "configurePreset": "host-release" },
     { "name": "host-disco-debug", "configurePreset": "host-disco-debug" },
+    { "name": "host-asan", "configurePreset": "host-asan" },
     { "name": "target-debug", "configurePreset": "target-debug" },
     { "name": "target-release", "configurePreset": "target-release" },
     { "name": "target-drill", "configurePreset": "target-drill" },
@@ -140,6 +155,12 @@
       "configurePreset": "host-disco-debug",
       "output": { "outputOnFailure": true },
       "execution": { "timeout": 30 }
+    },
+    {
+      "name": "host-asan",
+      "configurePreset": "host-asan",
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 60 }
     }
   ]
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/build.sh — canonical build entry for reflow_oven.
 #
-# Usage: scripts/build.sh [host-debug|host-release|target-debug|target-release|all]
+# Usage: scripts/build.sh [<preset>|all]   (--help lists the presets)
 #   Default: host-debug
 #   target-drill (bench only, never with mains; not part of "all") proves the watchdog.
 #   For target presets: runs size-report and enforces Gate-1 budgets
@@ -25,7 +25,7 @@ FLASH_BUDGET_BYTES=$((800 * 1024))
 RAM_BUDGET_BYTES=$((240 * 1024))
 
 usage() {
-    echo "usage: scripts/build.sh [host-debug|host-release|host-disco-debug|target-debug|target-release|target-drill|target-disco-debug|target-disco-release|all]" >&2
+    echo "usage: scripts/build.sh [host-debug|host-release|host-disco-debug|host-asan|target-debug|target-release|target-drill|target-disco-debug|target-disco-release|all]" >&2
 }
 
 if [ "$#" -gt 1 ]; then
@@ -36,10 +36,10 @@ fi
 
 req="${1:-host-debug}"
 case "$req" in
-    host-debug|host-release|host-disco-debug|target-debug|target-release|target-drill|target-disco-debug|target-disco-release)
+    host-debug|host-release|host-disco-debug|host-asan|target-debug|target-release|target-drill|target-disco-debug|target-disco-release)
         presets=("$req") ;;
     all)
-        presets=(host-debug host-release host-disco-debug target-debug target-release target-disco-debug target-disco-release) ;;
+        presets=(host-debug host-release host-disco-debug host-asan target-debug target-release target-disco-debug target-disco-release) ;;
     -h|--help) usage; exit 0 ;;
     *)
         echo "build.sh: unknown preset '$req'" >&2

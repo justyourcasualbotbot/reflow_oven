@@ -8,10 +8,9 @@
 
 int main(void)
 {
-    ws_app_error_t err = ws_app_start("config/firmware/app_cfg.h");
+    ws_app_error_t err = ws_app_start();
     if (WS_FAILED(err)) {
         ws_app_panic(err.message != NULL ? err.message : "start failed");
-        return 1;
     }
 
     while (ws_app_status().running) {

@@ -14,6 +14,8 @@
  *   scripts/test.sh --sim         (interactive REPL)
  *   scripts/test.sh --sim-demo    (non-interactive guided walkthrough)
  */
+#define _POSIX_C_SOURCE 200809L /* fork, waitpid */
+
 #include <ctype.h>
 #include <inttypes.h>
 #include <stdbool.h>
@@ -21,6 +23,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <app_cfg.h>
 #include <board.h>
@@ -179,10 +183,12 @@ static void s_p2_init(void)
         .sensor_stale_timeout_ms = WS_CFG_SAFETY_STALE_TIMEOUT_MS,
         .output_timeout_ms = WS_CFG_SAFETY_OUTPUT_TIMEOUT_MS,
     };
+    s_p2_temp = (ws_temp_sampling_t){ 0 };
     (void)ws_temp_sampling_setup(&s_p2_temp, &tcfg);
+    s_p2_safety = (ws_safety_monitor_t){ 0 };
     (void)ws_safety_monitor_setup(&s_p2_safety, &scfg);
-    (void)s_p2_temp.vtable->initialize(&s_p2_temp, NULL, NULL);
-    (void)s_p2_safety.vtable->initialize(&s_p2_safety, NULL, NULL);
+    (void)s_p2_temp.vtable->initialize(&s_p2_temp, NULL, NULL, 0u);
+    (void)s_p2_safety.vtable->initialize(&s_p2_safety, NULL, NULL, 0u);
     (void)s_p2_temp.vtable->start(&s_p2_temp);
     (void)s_p2_safety.vtable->start(&s_p2_safety);
 
@@ -641,12 +647,12 @@ static void s_sim_boot(void)
     ws_uart_fake_reset();
     ws_spi_fake_reset();
 
-    printf("  Starting firmware via ws_app_start(\"config/firmware/app_cfg.h\")...\n");
+    printf("  Starting firmware via ws_app_start()...\n");
     printf("  (live stdout from board_init.c follows):\n  > ");
-    const ws_app_error_t aerr = ws_app_start("config/firmware/app_cfg.h");
+    const ws_app_error_t aerr = ws_app_start();
     if (WS_FAILED(aerr)) {
         s_print_error_detail(s_app_code_str(aerr.code), aerr.severity, aerr.source, aerr.message,
-                             "Check config path and board startup sequence.");
+                             "Check the board startup sequence.");
         return;
     }
 
@@ -841,7 +847,7 @@ static void s_cmd_fault(const char *kind)
 {
     if (kind == NULL) {
         printf("  Specify a fault: uart_stall | uart_ore | uart_rx_err | bad_clock | "
-               "dup_cmd | bad_start | double_start | panic\n");
+               "dup_cmd | double_start | panic\n");
         return;
     }
 
@@ -905,22 +911,25 @@ static void s_cmd_fault(const char *kind)
         const ws_bus_error_t err = ws_bus_register_command(&s_sim_bus, "StartRun", &s_q_logger);
         s_print_error_detail(s_bus_code_str(err.code), err.severity, err.source, err.message,
                              "Single-handler invariant preserved; 'control' still owns StartRun.");
-    } else if (strcmp(kind, "bad_start") == 0) {
-        printf("  Calling ws_app_start(\"\") with empty config path...\n");
-        const ws_app_error_t err = ws_app_start("");
-        s_print_error_detail(s_app_code_str(err.code), err.severity, err.source, err.message,
-                             "Pass a valid config path; app state untouched.");
     } else if (strcmp(kind, "double_start") == 0) {
         printf("  Calling ws_app_start() while already running...\n");
-        const ws_app_error_t err = ws_app_start("config/firmware/app_cfg.h");
+        const ws_app_error_t err = ws_app_start();
         s_print_error_detail(s_app_code_str(err.code), err.severity, err.source, err.message,
                              "Call ws_app_stop() before restarting.");
     } else if (strcmp(kind, "panic") == 0) {
+        /* A panic never returns, so let a copy of this process panic. */
         printf("  Triggering ws_app_panic(\"thermal runaway drill\")...\n  > ");
-        ws_app_panic("thermal runaway drill");
-        s_drain_uart_capture("panic output");
-        printf("  App running=%s. Run 'recover app' (or 'boot') to restart cleanly.\n",
-               ws_app_status().running ? "YES" : "NO");
+        (void)fflush(stdout);
+        const pid_t child = fork();
+        if (child == 0) {
+            ws_app_panic("thermal runaway drill");
+        }
+        int status = 0;
+        const bool stopped = child > 0 && waitpid(child, &status, 0) == child &&
+                             WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE;
+        printf(
+            "  Panicked process stopped with an error: %s. On the board the watchdog resets it.\n",
+            stopped ? "YES" : "NO");
     } else {
         printf("  Unknown fault '%s'.\n", kind);
     }
@@ -1027,7 +1036,7 @@ static void s_print_help(void)
     printf("  recv [control|logger|display|all]  Drain and print visible messages\n");
     printf("  overflow                 Flood 5 events to compare DROP_OLDEST/REJECT/DROP_NEWEST\n");
     printf("  fault <name>             Inject fault: uart_stall | uart_ore | uart_rx_err |\n");
-    printf("                           bad_clock | dup_cmd | bad_start | double_start | panic\n");
+    printf("                           bad_clock | dup_cmd | double_start | panic\n");
     printf("  recover <uart_stall|app> Recover from injected fault and verify normal operation\n");
     printf("  sensor <C|open|short_gnd|short_vcc|noise|spi_err>\n");
     printf("                           Inject MAX31855 SPI2 frame -> temp_sampling -> safety\n");

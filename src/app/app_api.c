@@ -10,6 +10,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#if defined(REFLOW_PLATFORM_HOST)
+#include <stdlib.h>
+#endif
 
 #include <app_cfg.h>
 #include <board.h>
@@ -91,6 +94,14 @@ static bool s_heater_init(void)
     };
     return WS_OK(ws_heater_output_init(&s_heater, &cfg)) &&
            WS_OK(ws_board_heater_tick_init(WS_CFG_HEATER_TICK_MS, s_heater_tick, &s_heater));
+}
+
+/** Stop whatever is running, then latch the heater OFF. Stopping a stopped system is harmless. */
+static void s_stop_systems(void)
+{
+    (void)ws_safety_monitor_vtable()->stop(&s_safety_monitor);
+    (void)ws_temp_sampling_vtable()->stop(&s_temp_sampling);
+    s_kill_heater(NULL);
 }
 
 #if !defined(REFLOW_PLATFORM_HOST) && WS_CFG_CONSOLE_ENABLE
@@ -208,12 +219,8 @@ static void s_emit_target_telemetry(void)
 }
 #endif /* !REFLOW_PLATFORM_HOST && WS_CFG_CONSOLE_ENABLE */
 
-ws_app_error_t ws_app_start(const char *config_path)
+ws_app_error_t ws_app_start(void)
 {
-    if (config_path == NULL || config_path[0] == '\0') {
-        return WS_ERR(ws_app_error_t, WS_APP_CONFIG_NOT_FOUND, WS_SEVERITY_FATAL,
-                      "config_path is NULL or empty", "ws_app.start");
-    }
     if (s_running) {
         return WS_ERR(ws_app_error_t, WS_APP_ALREADY_RUNNING, WS_SEVERITY_RECOVERABLE,
                       "application already running", "ws_app.start");
@@ -269,19 +276,18 @@ ws_app_error_t ws_app_start(const char *config_path)
         .idle_rise_max_centi_c = WS_CFG_SAFETY_IDLE_RISE_MAX_CENTI_C,
     };
 
-    if (WS_FAILED(ws_temp_sampling_setup(&s_temp_sampling, &temp_cfg)) ||
-        WS_FAILED(ws_safety_monitor_setup(&s_safety_monitor, &safety_cfg)) ||
-        WS_FAILED(s_temp_sampling.vtable->initialize(&s_temp_sampling, config_path, NULL)) ||
-        WS_FAILED(s_safety_monitor.vtable->initialize(&s_safety_monitor, config_path, NULL)) ||
-        WS_FAILED(s_temp_sampling.vtable->start(&s_temp_sampling)) ||
-        WS_FAILED(s_safety_monitor.vtable->start(&s_safety_monitor))) {
-        s_kill_heater(NULL);
+    const ws_isystem_t *temp = ws_temp_sampling_vtable();
+    const ws_isystem_t *safety = ws_safety_monitor_vtable();
+    if (WS_FAILED(temp->initialize(&s_temp_sampling, &temp_cfg, NULL, 0u)) ||
+        WS_FAILED(safety->initialize(&s_safety_monitor, &safety_cfg, NULL, 0u)) ||
+        WS_FAILED(temp->start(&s_temp_sampling)) || WS_FAILED(safety->start(&s_safety_monitor))) {
+        s_stop_systems();
         return WS_ERR(ws_app_error_t, WS_APP_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
                       "sensing/safety system startup failed", "ws_app.start");
     }
 
     if (WS_FAILED(ws_board_watchdog_start(WS_CFG_WATCHDOG_TIMEOUT_MS))) {
-        s_kill_heater(NULL);
+        s_stop_systems();
         return WS_ERR(ws_app_error_t, WS_APP_BOARD_INIT_FAILED, WS_SEVERITY_FATAL,
                       "hardware watchdog start failed", "ws_app.start");
     }
@@ -289,7 +295,7 @@ ws_app_error_t ws_app_start(const char *config_path)
     s_running = true;
     s_hello_emitted = false;
     ws_board_led_set(WS_BOARD_LED_STATUS, true);
-    ws_board_led_set(WS_BOARD_LED_FAULT, false);
+    ws_board_led_set(WS_BOARD_LED_FAULT, ws_safety_monitor_active_mask(&s_safety_monitor) != 0u);
 #if !defined(REFLOW_PLATFORM_HOST)
     s_last_telemetry_ms = (ws_time_ms_t)(ws_board_time_us() / UINT64_C(1000));
 #endif
@@ -313,9 +319,7 @@ ws_app_error_t ws_app_stop(void)
         return WS_ERR(ws_app_error_t, WS_APP_NOT_RUNNING, WS_SEVERITY_RECOVERABLE,
                       "application not running", "ws_app.stop");
     }
-    (void)s_safety_monitor.vtable->stop(&s_safety_monitor);
-    (void)s_temp_sampling.vtable->stop(&s_temp_sampling);
-    s_kill_heater(NULL);
+    s_stop_systems();
     s_running = false;
     return WS_ERR_OK(ws_app_error_t);
 }
@@ -380,7 +384,7 @@ void ws_app_step(void)
 #endif
 }
 
-void ws_app_panic(const char *reason)
+_Noreturn void ws_app_panic(const char *reason)
 {
     s_kill_heater(NULL);
     ws_board_led_set(WS_BOARD_LED_STATUS, false);
@@ -393,7 +397,9 @@ void ws_app_panic(const char *reason)
 #else
     (void)reason;
 #endif
-#if !defined(REFLOW_PLATFORM_HOST)
+#if defined(REFLOW_PLATFORM_HOST)
+    exit(EXIT_FAILURE);
+#else
     /* Heater latched OFF. If the watchdog is already running it resets the MCU from here. */
     for (;;) {
         ws_board_ssr_set(false);

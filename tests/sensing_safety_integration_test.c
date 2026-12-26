@@ -111,10 +111,12 @@ void setUp(void)
         .sensor_stale_timeout_ms = WS_CFG_SAFETY_STALE_TIMEOUT_MS,
         .output_timeout_ms = WS_CFG_SAFETY_OUTPUT_TIMEOUT_MS,
     };
+    s_temp = (ws_temp_sampling_t){ 0 };
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_setup(&s_temp, &tcfg)));
+    s_safety = (ws_safety_monitor_t){ 0 };
     TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_setup(&s_safety, &scfg)));
-    TEST_ASSERT_TRUE(WS_OK(s_temp.vtable->initialize(&s_temp, NULL, NULL)));
-    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(s_temp.vtable->initialize(&s_temp, NULL, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, NULL, NULL, 0u)));
     TEST_ASSERT_TRUE(WS_OK(s_temp.vtable->start(&s_temp)));
     TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->start(&s_safety)));
 }

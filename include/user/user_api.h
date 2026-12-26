@@ -11,10 +11,6 @@
 #include <ws/error/error.h>
 #include <user_types.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 typedef enum {
     WS_APP_OK = 0,
     WS_APP_CONFIG_NOT_FOUND,
@@ -33,14 +29,13 @@ typedef struct {
     const char *degraded_detail;
 } ws_app_status_t;
 
-ws_app_error_t ws_app_start(const char *config_path);
+/** @brief Start everything. The configuration is compiled in (config/firmware/app_cfg.h). */
+ws_app_error_t ws_app_start(void);
 ws_app_error_t ws_app_stop(void);
 ws_app_status_t ws_app_status(void);
 void ws_app_step(void);
-void ws_app_panic(const char *reason);
-
-#ifdef __cplusplus
-}
-#endif
+/** @brief Heater OFF, report @p reason, and stop here. The watchdog, once running, resets the MCU.
+ */
+_Noreturn void ws_app_panic(const char *reason);
 
 #endif /* WS_USER_API_H */

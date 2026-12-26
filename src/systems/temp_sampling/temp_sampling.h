@@ -59,7 +59,6 @@ typedef struct {
     ws_temp_sampling_cfg_t cfg;
     bool initialized;
     bool running;
-    bool queue_subscribed;
 
     /* Per-system inbound queue (8 x 16 B, DropOldest per project_understanding.md §3.3). */
     ws_msg_header_t q_headers[WS_TEMP_SAMPLING_QUEUE_DEPTH];
@@ -85,7 +84,12 @@ typedef struct {
     ws_health_status_t health;
 } ws_temp_sampling_t;
 
-/** @brief Bind config and vtable prior to calling ws_isystem_t::initialize(). */
+/**
+ * @brief Bind config and vtable prior to calling ws_isystem_t::initialize().
+ *
+ * @p sys must be zero-initialized before its first setup, because later calls keep its place on the
+ * bus. Fails while the system is running, or attached to a different bus.
+ */
 ws_temp_sampling_error_t ws_temp_sampling_setup(ws_temp_sampling_t *sys,
                                                 const ws_temp_sampling_cfg_t *cfg);
 

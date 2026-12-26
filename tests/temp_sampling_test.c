@@ -113,6 +113,7 @@ void setUp(void)
         .cal_offset_centi_c = 0,
         .max_step_centi_c = 5000,
     };
+    s_sys = (ws_temp_sampling_t){ 0 };
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_setup(&s_sys, &cfg)));
 }
 
@@ -131,7 +132,7 @@ static void test_lifecycle_and_100ms_cadence(void)
     TEST_ASSERT_EQUAL_INT(WS_TEMP_SAMPLING_NOT_RUNNING,
                           ws_temp_sampling_step(&s_sys, &sampled).code);
 
-    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL, 0u)));
     TEST_ASSERT_TRUE(WS_OK(vt->start(&s_sys)));
     TEST_ASSERT_EQUAL_INT(WS_HEALTH_HEALTHY, vt->health(&s_sys).state);
 
@@ -162,7 +163,7 @@ static void test_lifecycle_and_100ms_cadence(void)
 static void test_moving_average_filter_and_cal_offset(void)
 {
     const ws_isystem_t *vt = s_sys.vtable;
-    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL, 0u)));
     TEST_ASSERT_TRUE(WS_OK(vt->start(&s_sys)));
 
     /* Feed 4 valid readings: 20.00, 22.00, 24.00, 26.00 -> averages 20, 21, 22, 23 C. */
@@ -187,7 +188,7 @@ static void test_moving_average_filter_and_cal_offset(void)
 static void test_fault_classification_and_spi_path(void)
 {
     const ws_isystem_t *vt = s_sys.vtable;
-    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL, 0u)));
     TEST_ASSERT_TRUE(WS_OK(vt->start(&s_sys)));
 
     ws_temp_sample_msg_t msg = { 0 };
@@ -286,7 +287,7 @@ static void test_scattered_spikes_never_become_valid(void)
 {
     static const ws_temp_centi_c_t k_garbage[] = { 40000, -15000, 10000, 60000, 20000, 90000 };
     ws_temp_sample_msg_t msg = { 0 };
-    TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->initialize(&s_sys, NULL, NULL, 0u)));
     TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->start(&s_sys)));
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
     TEST_ASSERT_TRUE(s_pop_sample(&msg));
@@ -314,7 +315,7 @@ static void test_sample_carries_the_uncalibrated_temperature(void)
     cfg.cal_offset_centi_c = -5000;
     ws_temp_sample_msg_t msg = { 0 };
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_setup(&s_sys, &cfg)));
-    TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->initialize(&s_sys, NULL, NULL, 0u)));
     TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->start(&s_sys)));
     s_reader.tc_centi_c = 32500;
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
@@ -323,10 +324,54 @@ static void test_sample_carries_the_uncalibrated_temperature(void)
     TEST_ASSERT_EQUAL_INT32(32500, msg.raw_temp_centi_c);
 }
 
+static void test_initialize_takes_a_config_and_refuses_what_it_cannot_apply(void)
+{
+    const ws_isystem_t *vt = ws_temp_sampling_vtable();
+    ws_temp_sampling_cfg_t cfg = s_sys.cfg;
+    const uint8_t saved[1] = { 0u };
+    s_sys = (ws_temp_sampling_t){ 0 };
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(&s_sys, NULL, NULL, 0u))); /* never configured */
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(&s_sys, &cfg, saved, sizeof(saved))));
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(NULL, &cfg, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, &cfg, NULL, 0u)));
+    TEST_ASSERT_EQUAL_UINT32(100u, s_sys.cfg.sample_period_ms);
+    cfg.filter_window = 0u;
+    TEST_ASSERT_TRUE(WS_FAILED(vt->initialize(&s_sys, &cfg, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_FAILED(vt->start(&s_sys)));
+    TEST_ASSERT_EQUAL_INT(WS_HEALTH_FAILED, vt->health(&s_sys).state);
+}
+
+static void test_initialize_again_keeps_the_calibration_command_working(void)
+{
+    const ws_isystem_t *vt = s_sys.vtable;
+    const ws_temp_sampling_cfg_t cfg = s_sys.cfg;
+    const ws_msg_header_t hdr = { .type = WS_CMD_SET_TEMP_CAL, .source = "test_settings" };
+    for (int32_t i = 1; i <= 4; ++i) {
+        if (i == 4) {
+            TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+        }
+        TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, (i == 2) ? &cfg : NULL, NULL, 0u)));
+        TEST_ASSERT_TRUE(WS_OK(vt->start(&s_sys)));
+        TEST_ASSERT_EQUAL_INT(WS_SYSTEM_INVALID_STATE, vt->initialize(&s_sys, &cfg, NULL, 0u).code);
+        TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+        TEST_ASSERT_NOT_EQUAL_INT32(4000, ws_temp_sampling_cal_offset(&s_sys));
+
+        const ws_set_temp_cal_cmd_t cmd = { .cal_offset_centi_c = i * 25 };
+        TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &hdr, &cmd, (uint16_t)sizeof(cmd))));
+        TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+        TEST_ASSERT_EQUAL_INT32(i * 25, ws_temp_sampling_cal_offset(&s_sys));
+
+        /* Never read before the stop, so it must not be applied after the restart. */
+        const ws_set_temp_cal_cmd_t late = { .cal_offset_centi_c = 4000 };
+        TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &hdr, &late, (uint16_t)sizeof(late))));
+        TEST_ASSERT_TRUE(WS_OK(vt->stop(&s_sys)));
+    }
+}
+
 static void test_inbound_queue_8x16_drop_oldest(void)
 {
     const ws_isystem_t *vt = s_sys.vtable;
-    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_sys, NULL, NULL, 0u)));
     TEST_ASSERT_TRUE(WS_OK(vt->start(&s_sys)));
 
     /* Flood 12 SetTempCalOffset commands into the 8-deep DropOldest inbound queue. */
@@ -368,5 +413,7 @@ int main(void)
     RUN_TEST(test_scattered_spikes_never_become_valid);
     RUN_TEST(test_sample_carries_the_uncalibrated_temperature);
     RUN_TEST(test_inbound_queue_8x16_drop_oldest);
+    RUN_TEST(test_initialize_takes_a_config_and_refuses_what_it_cannot_apply);
+    RUN_TEST(test_initialize_again_keeps_the_calibration_command_working);
     return UNITY_END();
 }

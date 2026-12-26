@@ -5,6 +5,9 @@
 #ifndef WS_ISYSTEM_H
 #define WS_ISYSTEM_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <ws/error/error.h>
 
 #ifdef __cplusplus
@@ -34,8 +37,15 @@ typedef struct {
 
 typedef struct ws_isystem ws_isystem_t;
 struct ws_isystem {
-    ws_system_error_t (*initialize)(void *self, const char *config_path,
-                                    const char *user_overrides);
+    /**
+     * Prepare the system without starting it.
+     *
+     * @p cfg is the system's own config struct, or NULL to keep the config from its setup() call.
+     * @p user_overrides is that system's slice of saved user settings (NULL and 0 when there are
+     * none). A system that cannot apply a setting must return an error rather than ignore it.
+     */
+    ws_system_error_t (*initialize)(void *self, const void *cfg, const uint8_t *user_overrides,
+                                    size_t user_overrides_len);
     ws_system_error_t (*start)(void *self);
     ws_system_error_t (*stop)(void *self);
 

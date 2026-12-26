@@ -1,10 +1,10 @@
 # reflow_oven — STM32F7 reflow-oven controller (NUCLEO-F767ZI active + STM32F746G-DISCO preserved)
 #
 # Family rules (embedded_c_tech_spec.md):
-#   - C17, -Wall -Wextra -Werror on every target
+#   - C17, -Wall -Wextra -Werror on every target of ours (not on third-party code)
 #   - Dependencies linked from $WS_ROOT/ws-libs/ via deps.json (never copied)
 #   - Enforced include boundaries:
-#       * reflow_app (app/main.c) sees ONLY include/user/ + ws-error
+#       * reflow_app (app/main.c) sees ONLY include/user/, the generated user_types.h + ws-error
 #       * reflow_core (src/app/app_api.c) sees include/system/ + ws_board (HAL-free)
 #       * ws_board (boards/<board>/board_init.c) keeps HAL includes PRIVATE
 #       * reflow_drivers (src/drivers/*) uses no HAL or board headers at all
@@ -19,8 +19,6 @@ project(reflow_oven
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
-
-add_compile_options("$<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Werror>")
 
 # --- Board selection (resolved BEFORE Dependencies.cmake so HAL gets the right MCU macro) ---
 set(REFLOW_BOARD "nucleo_f767zi" CACHE STRING
@@ -51,6 +49,15 @@ set(WS_HAL_STM32F7_DEVICE "${REFLOW_STM32_DEVICE}" CACHE STRING
 # Validate deps.json and link dependencies from $WS_ROOT/ws-libs/ (or CI build/_deps/).
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
 
+# Our warning flags. Link this PRIVATE to every target of ours and to nothing third-party, so a new
+# compiler warning in someone else's code cannot break the build (embedded_c_tech_spec.md §3.1).
+add_library(reflow_warnings INTERFACE)
+target_compile_options(reflow_warnings INTERFACE
+    "$<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Werror>")
+
+# user_types.h is assembled in the build tree from the headers listed there.
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_user_types.cmake")
+
 # --- ws_board: isolated boot-only board startup target (PRIVATE HAL) ---------
 add_library(ws_board STATIC
     "${REFLOW_BOARD_DIR}/board_init.c"
@@ -63,7 +70,7 @@ target_include_directories(ws_board PRIVATE
     "${REFLOW_BOARD_DIR}")
 target_link_libraries(ws_board
     PUBLIC ws-error-embedded-c ws-io-embedded-c
-    PRIVATE ws-hal-stm32f7-embedded-c ws-hal-stm32f7-io)
+    PRIVATE reflow_warnings ws-hal-stm32f7-embedded-c ws-hal-stm32f7-io)
 if(NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(ws_board PRIVATE REFLOW_PLATFORM_HOST=1)
 endif()
@@ -74,7 +81,9 @@ add_library(reflow_drivers STATIC
     src/drivers/heater_output/heater_output.c)
 target_include_directories(reflow_drivers PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/drivers/heater_output")
-target_link_libraries(reflow_drivers PUBLIC ws-error-embedded-c)
+target_link_libraries(reflow_drivers
+    PUBLIC ws-error-embedded-c
+    PRIVATE reflow_warnings)
 
 # --- reflow_core: hidden app implementation (HAL-free, PRIVATE internals) ----
 add_library(reflow_core STATIC
@@ -84,6 +93,7 @@ add_library(reflow_core STATIC
 target_include_directories(reflow_core
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include/user"
+        "${REFLOW_USER_TYPES_DIR}"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
         "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
@@ -92,7 +102,8 @@ target_include_directories(reflow_core
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
 target_link_libraries(reflow_core
     PUBLIC ws-error-embedded-c
-    PRIVATE ws_board reflow_drivers ws-driver-max31855 ws-bus-embedded-c)
+    PRIVATE reflow_warnings ws_board reflow_drivers ws-driver-max31855 ws-bus-embedded-c)
+add_dependencies(reflow_core user_types)
 if(NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(reflow_core PRIVATE REFLOW_PLATFORM_HOST=1)
 endif()
@@ -108,7 +119,8 @@ endif()
 # --- reflow_app: user entry point (sees ONLY include/user/ + ws-error) -------
 add_executable(reflow_app
     app/main.c)
-target_link_libraries(reflow_app PRIVATE reflow_core)
+target_link_libraries(reflow_app PRIVATE reflow_warnings reflow_core)
+add_dependencies(reflow_app user_types)
 
 # --- target-only wiring (arm-none-eabi, STM32F767ZI / STM32F746NG) -----------
 if(CMAKE_CROSSCOMPILING)
@@ -132,7 +144,17 @@ if(CMAKE_CROSSCOMPILING)
     target_include_directories(ws_stm32f7_startup PRIVATE
         "${_cmsis_core_dir}/CMSIS/Core/Include"
         "${_cmsis_dev_dir}/Include")
-    target_compile_definitions(ws_stm32f7_startup PRIVATE ${REFLOW_STM32_DEVICE})
+
+    # SystemCoreClockUpdate() needs the board's real crystal; ST's default is 25 MHz. Read it from
+    # board_pins.h so there is only one place to change it.
+    set(_board_pins "${REFLOW_BOARD_DIR}/board_pins.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_board_pins}")
+    file(STRINGS "${_board_pins}" _hse_line REGEX "^#define WS_BOARD_HSE_HZ ")
+    if(NOT _hse_line MATCHES "\\(([0-9]+)u\\)")
+        message(FATAL_ERROR "WS_BOARD_HSE_HZ not found in ${_board_pins}")
+    endif()
+    target_compile_definitions(ws_stm32f7_startup PRIVATE
+        ${REFLOW_STM32_DEVICE} "HSE_VALUE=${CMAKE_MATCH_1}U")
 
     target_link_libraries(reflow_app PRIVATE ws_stm32f7_startup)
     target_link_options(reflow_app PRIVATE
@@ -152,23 +174,24 @@ else()
     enable_testing()
     add_executable(smoke_test
         tests/smoke_test.c)
-    target_link_libraries(smoke_test PRIVATE reflow_core unity)
+    target_link_libraries(smoke_test PRIVATE reflow_warnings reflow_core unity)
     add_test(NAME smoke_test COMMAND smoke_test)
     set_tests_properties(smoke_test PROPERTIES TIMEOUT 10)
+    add_dependencies(smoke_test user_types)
 
     add_executable(board_thermocouple_test
         tests/board_thermocouple_test.c)
     target_include_directories(board_thermocouple_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
         "${REFLOW_BOARD_DIR}")
-    target_link_libraries(board_thermocouple_test PRIVATE
+    target_link_libraries(board_thermocouple_test PRIVATE reflow_warnings
         ws_board ws-driver-max31855 ws-hal-stm32f7-embedded-c unity)
     add_test(NAME board_thermocouple_test COMMAND board_thermocouple_test)
     set_tests_properties(board_thermocouple_test PROPERTIES TIMEOUT 10)
 
     add_executable(heater_output_test
         tests/heater_output_test.c)
-    target_link_libraries(heater_output_test PRIVATE reflow_drivers unity)
+    target_link_libraries(heater_output_test PRIVATE reflow_warnings reflow_drivers unity)
     add_test(NAME heater_output_test COMMAND heater_output_test)
     set_tests_properties(heater_output_test PROPERTIES TIMEOUT 10)
 
@@ -178,7 +201,7 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling")
-    target_link_libraries(temp_sampling_test PRIVATE
+    target_link_libraries(temp_sampling_test PRIVATE reflow_warnings
         reflow_core
         ws-driver-max31855
         reflow_drivers
@@ -193,7 +216,7 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
-    target_link_libraries(safety_monitor_test PRIVATE
+    target_link_libraries(safety_monitor_test PRIVATE reflow_warnings
         reflow_core
         ws-bus-embedded-c
         unity)
@@ -209,7 +232,7 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
-    target_link_libraries(sensing_safety_integration_test PRIVATE
+    target_link_libraries(sensing_safety_integration_test PRIVATE reflow_warnings
         reflow_core
         ws-driver-max31855
         reflow_drivers
@@ -228,7 +251,7 @@ else()
         "${REFLOW_BOARD_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
-    target_link_libraries(heater_safety_integration_test PRIVATE
+    target_link_libraries(heater_safety_integration_test PRIVATE reflow_warnings
         reflow_core
         reflow_drivers
         ws_board
@@ -244,13 +267,14 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
         "${REFLOW_BOARD_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware")
-    target_link_libraries(app_wiring_test PRIVATE
+    target_link_libraries(app_wiring_test PRIVATE reflow_warnings
         reflow_core
         ws_board
         ws-hal-stm32f7-embedded-c
         unity)
     add_test(NAME app_wiring_test COMMAND app_wiring_test)
     set_tests_properties(app_wiring_test PROPERTIES TIMEOUT 10)
+    add_dependencies(app_wiring_test user_types)
 
     add_executable(reflow_sim
         tests/sim/phase0_sim.c)
@@ -261,7 +285,7 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
-    target_link_libraries(reflow_sim PRIVATE
+    target_link_libraries(reflow_sim PRIVATE reflow_warnings
         reflow_core
         ws-driver-max31855
         reflow_drivers
@@ -269,6 +293,7 @@ else()
         ws-bus-embedded-c
         ws-hal-stm32f7-embedded-c)
     target_compile_definitions(reflow_sim PRIVATE REFLOW_PLATFORM_HOST=1)
+    add_dependencies(reflow_sim user_types)
 
     add_custom_target(size-report
         COMMAND ${CMAKE_COMMAND} -E echo

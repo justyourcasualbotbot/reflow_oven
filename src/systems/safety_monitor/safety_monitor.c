@@ -11,7 +11,13 @@
 #include <stddef.h>
 #include <string.h>
 
+#include <reflow_queue.h>
 #include <safety_monitor.h>
+
+/** Faults that only ResetFault may clear (F3, F15, F16). */
+#define WS_SAFETY_LATCHING_FAULTS                                                                  \
+    ((1u << (unsigned)WS_FAULT_RUNAWAY_DETECTED) | (1u << (unsigned)WS_FAULT_NO_TEMP_RISE) |       \
+     (1u << (unsigned)WS_FAULT_UNCOMMANDED_HEAT))
 
 static const char *const k_system_name = "safety_monitor";
 static const char *const k_system_version = "0.1.0";
@@ -20,6 +26,8 @@ static const char *const k_subscribed_events[] = {
     WS_EVT_TEMPERATURE_SAMPLED,
     WS_EVT_HEATER_WINDOW_UPDATED,
 };
+
+static const char *const k_commands[] = { WS_CMD_CLEAR_FAULT, WS_CMD_RESET_FAULT };
 
 static ws_time_ms_t s_now_ms(const ws_safety_monitor_t *sys)
 {
@@ -447,52 +455,65 @@ static bool s_cfg_valid(const ws_safety_cfg_t *cfg)
            (cfg->idle_rise_window_ms >= WS_SAFETY_IDLE_ANCHORS && cfg->idle_rise_max_centi_c > 0);
 }
 
-static ws_system_error_t s_sys_initialize(void *self, const char *config_path,
-                                          const char *user_overrides)
+/** Report a failed initialize() with the output OFF, whatever state the system was in. */
+static ws_system_error_t s_init_failed(ws_safety_monitor_t *sys, const ws_safety_cfg_t *cfg,
+                                       const char *message)
 {
-    (void)config_path;
-    (void)user_overrides;
+    if (sys != NULL) {
+        s_force_off(sys);
+        sys->health = (ws_health_status_t){ .state = WS_HEALTH_FAILED, .detail = message };
+    }
+    if (cfg != NULL && cfg->force_output_off != NULL) {
+        cfg->force_output_off(cfg->force_output_off_ctx); /* sys may not have adopted cfg yet */
+    }
+    return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL, message,
+                  "safety_monitor.initialize");
+}
+
+static ws_system_error_t s_sys_initialize(void *self, const void *cfg,
+                                          const uint8_t *user_overrides, size_t user_overrides_len)
+{
     ws_safety_monitor_t *sys = (ws_safety_monitor_t *)self;
+    const ws_safety_cfg_t *new_cfg = (const ws_safety_cfg_t *)cfg;
+    if (sys != NULL && sys->running) {
+        return WS_ERR(ws_system_error_t, WS_SYSTEM_INVALID_STATE, WS_SEVERITY_RECOVERABLE,
+                      "safety_monitor still running", "safety_monitor.initialize");
+    }
+    if (sys != NULL) {
+        sys->initialized = false; /* start() stays refused unless everything below works */
+    }
+    if (user_overrides != NULL || user_overrides_len != 0u) {
+        return s_init_failed(sys, new_cfg, "safety_monitor has no saved settings yet");
+    }
+    if (new_cfg != NULL && WS_FAILED(ws_safety_monitor_setup(sys, new_cfg))) {
+        return s_init_failed(sys, new_cfg, "safety_monitor config rejected");
+    }
     if (sys == NULL || !s_cfg_valid(&sys->cfg)) {
-        return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
-                      "safety_monitor config invalid", "safety_monitor.initialize");
+        return s_init_failed(sys, new_cfg, "safety_monitor config invalid");
     }
 
-    if (!sys->queue_subscribed) {
-        sys->q_storage = (ws_queue_storage_t){
-            .headers = sys->q_headers,
-            .payload_lens = sys->q_lens,
-            .dispatched = sys->q_dispatched,
-            .payload_bytes = sys->q_payloads,
-        };
-        sys->inbound_queue = (ws_queue_t){ 0 };
-
-        const ws_queue_cfg_t qcfg = {
-            .depth = WS_SAFETY_MONITOR_QUEUE_DEPTH,
-            .payload_size = WS_SAFETY_MONITOR_QUEUE_PAYLOAD,
-            .overflow = WS_OVERFLOW_DROP_OLDEST,
-            .filters = k_subscribed_events,
-            .filter_count =
-                (uint16_t)(sizeof(k_subscribed_events) / sizeof(k_subscribed_events[0])),
-            .storage = &sys->q_storage,
-        };
-        if (WS_FAILED(ws_bus_subscribe(sys->cfg.bus, &qcfg, &sys->inbound_queue))) {
-            return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
-                          "safety_monitor bus subscribe failed", "safety_monitor.initialize");
-        }
-        if (WS_FAILED(
-                ws_bus_register_command(sys->cfg.bus, WS_CMD_CLEAR_FAULT, &sys->inbound_queue)) ||
-            WS_FAILED(
-                ws_bus_register_command(sys->cfg.bus, WS_CMD_RESET_FAULT, &sys->inbound_queue))) {
-            return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
-                          "safety_monitor command registration failed",
-                          "safety_monitor.initialize");
-        }
-        sys->queue_subscribed = true;
+    sys->q_storage = (ws_queue_storage_t){
+        .headers = sys->q_headers,
+        .payload_lens = sys->q_lens,
+        .dispatched = sys->q_dispatched,
+        .payload_bytes = sys->q_payloads,
+    };
+    const ws_queue_cfg_t qcfg = {
+        .depth = WS_SAFETY_MONITOR_QUEUE_DEPTH,
+        .payload_size = WS_SAFETY_MONITOR_QUEUE_PAYLOAD,
+        .overflow = WS_OVERFLOW_DROP_OLDEST,
+        .filters = k_subscribed_events,
+        .filter_count = (uint16_t)(sizeof(k_subscribed_events) / sizeof(k_subscribed_events[0])),
+        .storage = &sys->q_storage,
+    };
+    if (!ws_queue_attach(sys->cfg.bus, &qcfg, &sys->inbound_queue, k_commands,
+                         sizeof(k_commands) / sizeof(k_commands[0]))) {
+        return s_init_failed(sys, new_cfg, "safety_monitor could not attach to the bus");
     }
 
-    sys->active_fault_mask = 0u;
-    sys->reset_required_mask = 0u;
+    /* A latched fault survives an app restart; only ResetFault or an MCU reset clears it. */
+    sys->active_fault_mask &= (uint16_t)(sys->reset_required_mask & WS_SAFETY_LATCHING_FAULTS);
+    sys->reset_required_mask = sys->active_fault_mask;
     sys->trip_count = 0u;
     sys->clear_count = 0u;
     sys->force_off_count = 0u;
@@ -540,6 +561,7 @@ static ws_system_error_t s_sys_start(void *self)
     sys->rise_base_valid = false;
     s_restart_idle_check(sys, now_ms);
     /* Readings from before a stop say nothing about now: hold the output for a new one. */
+    ws_queue_flush(&sys->inbound_queue);
     sys->sensor_currently_valid = false;
     sys->has_valid_temp = false;
     sys->running = true;
@@ -610,11 +632,20 @@ ws_safety_error_t ws_safety_monitor_setup(ws_safety_monitor_t *sys, const ws_saf
                       "invalid safety_monitor setup config", "safety_monitor.setup");
     }
 
-    *sys = (ws_safety_monitor_t){
-        .vtable = &k_vtable,
-        .cfg = *cfg,
-        .health = { .state = WS_HEALTH_STOPPED, .detail = "uninitialized" },
-    };
+    if (sys->running) {
+        return WS_ERR(ws_safety_error_t, WS_SAFETY_BAD_CONFIG, WS_SEVERITY_RECOVERABLE,
+                      "stop safety_monitor before setup", "safety_monitor.setup");
+    }
+    if (sys->cfg.bus != cfg->bus && ws_queue_is_attached(sys->cfg.bus, &sys->inbound_queue)) {
+        return WS_ERR(ws_safety_error_t, WS_SAFETY_BAD_CONFIG, WS_SEVERITY_RECOVERABLE,
+                      "safety_monitor is attached to another bus", "safety_monitor.setup");
+    }
+
+    /* Leave the rest alone: the bus may still point at the queue, and latched faults must stay. */
+    sys->vtable = &k_vtable;
+    sys->cfg = *cfg;
+    sys->initialized = false;
+    sys->health = (ws_health_status_t){ .state = WS_HEALTH_STOPPED, .detail = "uninitialized" };
     return WS_ERR_OK(ws_safety_error_t);
 }
 

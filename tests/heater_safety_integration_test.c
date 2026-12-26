@@ -136,8 +136,9 @@ void setUp(void)
         .output_timeout_ms = WS_CFG_SAFETY_OUTPUT_TIMEOUT_MS,
     };
     TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+    s_safety = (ws_safety_monitor_t){ 0 };
     TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_setup(&s_safety, &scfg)));
-    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, NULL, NULL, 0u)));
     TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->start(&s_safety)));
 }
 
