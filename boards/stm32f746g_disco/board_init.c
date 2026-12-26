@@ -10,6 +10,7 @@
 #include <app_cfg.h>
 #include <board.h>
 #include <board_pins.h>
+#include <board_safety.h>
 
 #include <ws/hal/stm32f7/gpio.h>
 #include <ws/hal/stm32f7/rcc.h>
@@ -40,10 +41,7 @@ static const ws_uart_cfg_t k_console_cfg = {
     .af = WS_BOARD_CONSOLE_AF,
 };
 
-static ws_gpio_t s_ssr_pin = { .port = WS_BOARD_SSR_PORT, .pin = WS_BOARD_SSR_PIN };
 static ws_gpio_t s_abort_pin = { .port = WS_BOARD_ABORT_PORT, .pin = WS_BOARD_ABORT_PIN };
-static bool s_ssr_initialized = false;
-static bool s_ssr_on = false;
 static bool s_abort_initialized = false;
 
 static ws_uart_t s_console;
@@ -55,8 +53,6 @@ const char *ws_board_name(void)
 
 ws_board_error_t ws_board_init(void)
 {
-    s_ssr_initialized = false;
-    s_ssr_on = false;
     s_abort_initialized = false;
 
     if (WS_FAILED(ws_rcc_init(&k_rcc_cfg))) {
@@ -65,19 +61,10 @@ ws_board_error_t ws_board_init(void)
     }
 
     /* Drive SSR control pin LOW (OFF) as early as possible (hardware_tech_spec H3 default-off). */
-    const ws_gpio_cfg_t ssr_cfg = {
-        .mode = WS_GPIO_MODE_OUTPUT_PP,
-        .pull = WS_GPIO_PULL_DOWN,
-        .speed = WS_GPIO_SPEED_LOW,
-        .af = 0u,
-    };
-    if (WS_FAILED(ws_gpio_init(&s_ssr_pin, &ssr_cfg)) ||
-        WS_FAILED(ws_gpio_write(&s_ssr_pin, false))) {
-        return WS_ERR(ws_board_error_t, WS_BOARD_SSR_INIT_FAILED, WS_SEVERITY_FATAL,
-                      WS_BOARD_SSR_NAME " SSR output init failed", "ws_board.init");
+    const ws_board_error_t safety_err = ws_board_safety_init();
+    if (WS_FAILED(safety_err)) {
+        return safety_err;
     }
-    s_ssr_initialized = true;
-    s_ssr_on = false;
 
     const ws_gpio_cfg_t abort_cfg = {
         .mode = WS_GPIO_MODE_INPUT,
@@ -129,24 +116,6 @@ uint64_t ws_board_time_us(void)
 void ws_board_delay_ms(uint32_t ms)
 {
     ws_time_delay_ms(ms);
-}
-
-void ws_board_ssr_set(bool on)
-{
-    if (!s_ssr_initialized) {
-        s_ssr_on = false;
-        return;
-    }
-    if (WS_OK(ws_gpio_write(&s_ssr_pin, on))) {
-        s_ssr_on = on;
-    } else {
-        s_ssr_on = false;
-    }
-}
-
-bool ws_board_ssr_is_on(void)
-{
-    return s_ssr_initialized && s_ssr_on;
 }
 
 void ws_board_led_set(ws_board_led_t led, bool on)

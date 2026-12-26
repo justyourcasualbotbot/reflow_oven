@@ -281,6 +281,48 @@ static void test_fault_classification_and_spi_path(void)
     TEST_ASSERT_EQUAL_INT32(28000, msg.temp_centi_c);
 }
 
+/* Three unrelated spikes in a row are interference, not a new plateau. */
+static void test_scattered_spikes_never_become_valid(void)
+{
+    static const ws_temp_centi_c_t k_garbage[] = { 40000, -15000, 10000, 60000, 20000, 90000 };
+    ws_temp_sample_msg_t msg = { 0 };
+    TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->start(&s_sys)));
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);
+
+    for (size_t i = 0u; i < (sizeof(k_garbage) / sizeof(k_garbage[0])); ++i) {
+        s_sim_us += UINT64_C(100000);
+        s_reader.tc_centi_c = k_garbage[i];
+        TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+        TEST_ASSERT_TRUE(s_pop_sample(&msg));
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_FAULT_NOISE, msg.validity);
+    }
+
+    /* The real temperature is still accepted straight away. */
+    s_sim_us += UINT64_C(100000);
+    s_reader.tc_centi_c = 2600;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)WS_TEMP_VALID, msg.validity);
+}
+
+static void test_sample_carries_the_uncalibrated_temperature(void)
+{
+    ws_temp_sampling_cfg_t cfg = s_sys.cfg;
+    cfg.cal_offset_centi_c = -5000;
+    ws_temp_sample_msg_t msg = { 0 };
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_setup(&s_sys, &cfg)));
+    TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->initialize(&s_sys, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->start(&s_sys)));
+    s_reader.tc_centi_c = 32500;
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(s_pop_sample(&msg));
+    TEST_ASSERT_EQUAL_INT32(27500, msg.temp_centi_c);
+    TEST_ASSERT_EQUAL_INT32(32500, msg.raw_temp_centi_c);
+}
+
 static void test_inbound_queue_8x16_drop_oldest(void)
 {
     const ws_isystem_t *vt = s_sys.vtable;
@@ -323,6 +365,8 @@ int main(void)
     RUN_TEST(test_lifecycle_and_100ms_cadence);
     RUN_TEST(test_moving_average_filter_and_cal_offset);
     RUN_TEST(test_fault_classification_and_spi_path);
+    RUN_TEST(test_scattered_spikes_never_become_valid);
+    RUN_TEST(test_sample_carries_the_uncalibrated_temperature);
     RUN_TEST(test_inbound_queue_8x16_drop_oldest);
     return UNITY_END();
 }

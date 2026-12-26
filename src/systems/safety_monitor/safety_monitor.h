@@ -10,6 +10,16 @@
  *         latched, requires explicit ResetFault (ClearFault is refused).
  *   - F4: OVERTEMP (temp > max threshold) -> output OFF; clear only after cooling.
  *   - F5: OUTPUT_TIMEOUT (output commanded ON without window heartbeat) -> output OFF.
+ *   - F15: NO_TEMP_RISE (high duty, temperature not rising: probe fell out, or the
+ *         heater is dead) -> output OFF; latched, requires ResetFault.
+ *   - F16: UNCOMMANDED_HEAT (temperature climbing while commanded OFF: SSR or Q1 failed
+ *         ON) -> early alarm; latched, requires ResetFault. Firmware cannot open a
+ *         shorted SSR, so the K1 thermal cut-out stays the real protection.
+ *
+ * Every temperature limit uses the hotter of the calibrated and the uncalibrated reading,
+ * so a user calibration offset can never raise the real trip point.
+ *
+ * The output is held OFF from initialize() until a first valid sample arrives.
  *
  * Shares ZERO mutable state with oven_control or temp_sampling. Communicates
  * exclusively via ws-bus (8 x 32 B DropOldest inbound queue) and forces the
@@ -29,7 +39,12 @@
 extern "C" {
 #endif
 
+/** @brief Temperatures kept across the sliding F16 window. */
+#define WS_SAFETY_IDLE_ANCHORS 8u
+
 typedef void (*ws_safety_force_off_fn_t)(void *ctx);
+/** @brief Lift the output hold (e.g. ws_heater_output_release()). Must not turn the heater on. */
+typedef void (*ws_safety_release_fn_t)(void *ctx);
 
 typedef enum {
     WS_SAFETY_OK = 0,
@@ -43,6 +58,10 @@ typedef struct {
     uint64_t (*now_us)(void);
     ws_safety_force_off_fn_t force_output_off; /**< Hardware-safe SSR-OFF callback (required). */
     void *force_output_off_ctx;
+    /** Called once when output becomes allowed again, from the same context as the trips, so
+     *  a release can never race a trip. Optional: NULL when the sink has no latch. */
+    ws_safety_release_fn_t release_output;
+    void *release_output_ctx;
 
     /* Tier-2 configurable safety thresholds (project_understanding.md §12). */
     ws_temp_centi_c_t max_temp_centi_c; /**< F4 overtemp threshold in C * 100. */
@@ -50,6 +69,17 @@ typedef struct {
     uint32_t runaway_window_ms; /**< F3 min elapsed window (ms) for slope calculation. */
     uint32_t sensor_stale_timeout_ms; /**< F2 max elapsed time (ms) without valid sample. */
     uint32_t output_timeout_ms; /**< F5 max elapsed time (ms) without window heartbeat while ON. */
+
+    /* F15 no-temperature-rise check (no_rise_window_ms == 0 disables it). */
+    uint32_t no_rise_window_ms; /**< Time at high duty within which temperature must rise. */
+    ws_temp_centi_c_t no_rise_min_centi_c; /**< Rise expected inside that window. */
+    uint8_t no_rise_duty_percent; /**< Duty (1..100) at or above which the check runs. */
+
+    /* F16 uncommanded-heat check (idle_rise_window_ms == 0 disables it). */
+    uint32_t idle_rise_grace_ms; /**< Residual heat allowance after the heater goes OFF. */
+    uint32_t idle_rise_window_ms; /**< Sliding window for the rise below (0, or >=
+                                     WS_SAFETY_IDLE_ANCHORS). */
+    ws_temp_centi_c_t idle_rise_max_centi_c; /**< Rise that trips while commanded OFF. */
 } ws_safety_cfg_t;
 
 typedef struct {
@@ -86,6 +116,22 @@ typedef struct {
     ws_temp_centi_c_t slope_base_temp_centi_c;
     ws_time_ms_t slope_base_ms;
 
+    bool output_held; /**< force_output_off was called and not yet released. */
+    uint8_t heater_duty_percent;
+
+    /* F15: the temperature the promised rise is measured from. */
+    bool rise_base_valid;
+    ws_temp_centi_c_t rise_base_centi_c;
+    ws_time_ms_t rise_base_ms;
+
+    /* F16: evenly spaced recent temperatures while the heater is OFF. */
+    ws_time_ms_t heater_off_since_ms;
+    bool idle_grace_over; /**< Latched, so a clock wrap during a long idle cannot undo it. */
+    ws_temp_centi_c_t idle_anchor_centi_c[WS_SAFETY_IDLE_ANCHORS];
+    uint8_t idle_anchor_count;
+    uint8_t idle_anchor_next;
+    ws_time_ms_t idle_anchor_ms; /**< When the newest anchor was taken. */
+
     ws_health_status_t health;
 } ws_safety_monitor_t;
 
@@ -96,13 +142,14 @@ ws_safety_error_t ws_safety_monitor_setup(ws_safety_monitor_t *sys, const ws_saf
 const ws_isystem_t *ws_safety_monitor_vtable(void);
 
 /**
- * @brief Drain inbound bus messages/commands and evaluate F1-F5 watchdogs.
+ * @brief Drain inbound bus messages/commands and evaluate every watchdog.
  *
- * Safe to call at any cadence <= 500 ms (or immediately after bus publish in tests).
+ * Call at least every 100 ms (fail_safe_record.md trip time) (or immediately after bus publish in
+ * tests).
  */
 ws_safety_error_t ws_safety_monitor_step(ws_safety_monitor_t *sys);
 
-/** @brief True when no fault is active and safety_monitor is running. */
+/** @brief True when running, no fault is active, and the latest sample was valid. */
 bool ws_safety_monitor_is_output_allowed(const ws_safety_monitor_t *sys);
 
 /** @brief True if the specific fault code is currently active. */

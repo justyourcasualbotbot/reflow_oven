@@ -25,6 +25,8 @@ typedef enum {
     WS_BOARD_CONSOLE_WRITE_FAILED,
     WS_BOARD_SSR_INIT_FAILED,
     WS_BOARD_IO_INIT_FAILED,
+    WS_BOARD_HEATER_TICK_FAILED,
+    WS_BOARD_WATCHDOG_FAILED,
 } ws_board_err_t;
 WS_ERROR_TYPE(ws_board_err_t, ws_board_error_t);
 
@@ -57,8 +59,45 @@ void ws_board_delay_ms(uint32_t ms);
  */
 void ws_board_ssr_set(bool on);
 
-/** @brief Return the last commanded SSR output state (false = OFF). */
+/** @brief Read the SSR control pin itself (false = OFF, or before ws_board_init()). */
 bool ws_board_ssr_is_on(void);
+
+/**
+ * @brief Configure the timer that drives the heater window (left stopped).
+ *
+ * @p tick runs in interrupt context every @p period_ms once ws_board_heater_tick_start() is
+ * called. The start/stop signatures match the heater_output tick hooks (ctx is unused).
+ */
+ws_board_error_t ws_board_heater_tick_init(uint32_t period_ms, void (*tick)(void *ctx), void *ctx);
+bool ws_board_heater_tick_start(void *ctx);
+void ws_board_heater_tick_stop(void *ctx);
+
+/** @brief Nestable interrupt mask; the critical section for the bus and the heater driver. */
+uint32_t ws_board_irq_save(void);
+void ws_board_irq_restore(uint32_t state);
+
+/**
+ * @brief Start the hardware watchdog. It cannot be stopped again until the next reset.
+ *
+ * When it expires the MCU resets and the SSR pin returns to Hi-Z, which the external
+ * pull-down holds OFF. Feed it only after sensing and safety have both run.
+ */
+ws_board_error_t ws_board_watchdog_start(uint32_t timeout_ms);
+void ws_board_watchdog_feed(void);
+
+/** @brief Why the MCU last reset, as a static string for the boot banner. */
+const char *ws_board_reset_cause(void);
+
+#if defined(REFLOW_FAULT_DRILL)
+/**
+ * @brief Bench-only proof that a hang and a CPU fault both switch the SSR OFF.
+ *
+ * Call after ws_board_watchdog_start(). Turns the SSR ON and hangs; after the watchdog reset it
+ * turns the SSR ON and faults; after that reset it reports completion and returns. Only the
+ * `target-drill` preset compiles it. NEVER run it with mains connected.
+ */
+void ws_board_fault_drill(void);
+#endif
 
 /**
  * @brief Drive an on-board status LED (safe no-op if the active board lacks that LED).

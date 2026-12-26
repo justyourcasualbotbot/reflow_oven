@@ -41,6 +41,9 @@ else()
         "(expected nucleo_f767zi or stm32f746g_disco)")
 endif()
 
+# Bench-only drill that hangs and faults the MCU with the SSR driven ON (preset target-drill).
+option(REFLOW_FAULT_DRILL "Build the SELV-bench watchdog / CPU fault drill" OFF)
+
 set(REFLOW_BOARD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/boards/${REFLOW_BOARD}")
 set(WS_HAL_STM32F7_DEVICE "${REFLOW_STM32_DEVICE}" CACHE STRING
     "Target STM32F7 CMSIS device macro" FORCE)
@@ -50,8 +53,10 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
 
 # --- ws_board: isolated boot-only board startup target (PRIVATE HAL) ---------
 add_library(ws_board STATIC
-    "${REFLOW_BOARD_DIR}/board_init.c")
+    "${REFLOW_BOARD_DIR}/board_init.c"
+    boards/common/board_safety.c)
 target_include_directories(ws_board PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/boards/common"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
     "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
     "${REFLOW_BOARD_DIR}")
@@ -97,6 +102,14 @@ target_link_libraries(reflow_core
     PRIVATE ws_board reflow_drivers ws-bus-embedded-c)
 if(NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(reflow_core PRIVATE REFLOW_PLATFORM_HOST=1)
+endif()
+
+if(REFLOW_FAULT_DRILL)
+    if(NOT CMAKE_CROSSCOMPILING)
+        message(FATAL_ERROR "REFLOW_FAULT_DRILL is a target-only bench build")
+    endif()
+    target_compile_definitions(ws_board PRIVATE REFLOW_FAULT_DRILL=1)
+    target_compile_definitions(reflow_core PRIVATE REFLOW_FAULT_DRILL=1)
 endif()
 
 # --- reflow_app: user entry point (sees ONLY include/user/ + ws-error) -------
@@ -160,9 +173,7 @@ else()
 
     add_executable(heater_output_test
         tests/heater_output_test.c)
-    target_include_directories(heater_output_test PRIVATE
-        "${REFLOW_BOARD_DIR}")
-    target_link_libraries(heater_output_test PRIVATE reflow_drivers ws-hal-stm32f7-embedded-c unity)
+    target_link_libraries(heater_output_test PRIVATE reflow_drivers unity)
     add_test(NAME heater_output_test COMMAND heater_output_test)
     set_tests_properties(heater_output_test PROPERTIES TIMEOUT 10)
 
@@ -211,6 +222,37 @@ else()
         unity)
     add_test(NAME sensing_safety_integration_test COMMAND sensing_safety_integration_test)
     set_tests_properties(sensing_safety_integration_test PROPERTIES TIMEOUT 10)
+
+    add_executable(heater_safety_integration_test
+        tests/heater_safety_integration_test.c)
+    target_include_directories(heater_safety_integration_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
+        "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
+        "${REFLOW_BOARD_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
+    target_link_libraries(heater_safety_integration_test PRIVATE
+        reflow_core
+        reflow_drivers
+        ws_board
+        ws-bus-embedded-c
+        ws-hal-stm32f7-embedded-c
+        unity)
+    add_test(NAME heater_safety_integration_test COMMAND heater_safety_integration_test)
+    set_tests_properties(heater_safety_integration_test PROPERTIES TIMEOUT 10)
+
+    add_executable(app_wiring_test
+        tests/app_wiring_test.c)
+    target_include_directories(app_wiring_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
+        "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware")
+    target_link_libraries(app_wiring_test PRIVATE
+        reflow_core
+        ws_board
+        ws-hal-stm32f7-embedded-c
+        unity)
+    add_test(NAME app_wiring_test COMMAND app_wiring_test)
+    set_tests_properties(app_wiring_test PROPERTIES TIMEOUT 10)
 
     add_executable(reflow_sim
         tests/sim/phase0_sim.c)

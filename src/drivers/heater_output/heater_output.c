@@ -1,47 +1,64 @@
 /**
  * @file heater_output.c
- * @brief Zero-crossing SSR time-proportional windowed heater output driver (P3.S1.T1).
+ * @brief Zero-crossing SSR time-proportional windowed heater output driver (P3.S1.T1 / T2).
  *
- * Compiled inside `reflow_drivers` with PRIVATE access to ws-hal-stm32f7 and
- * the active board's `board_pins.h`:
- *   - Hardware timer: WS_TIMER_6 (TIM6 on APB1 = 108 MHz -> exact 20.000 ms tick, zero drift)
- *   - SSR control pin: WS_BOARD_SSR_PORT / WS_BOARD_SSR_PIN
- *     (PF12 on NUCLEO-F767ZI, PI2 on STM32F746G-DISCO)
+ * All state changes, including the SSR write and starting or stopping the tick, happen inside
+ * the injected critical section. The safety task can therefore preempt the control task at any
+ * instruction and the kill still wins.
  */
-#include <stdatomic.h>
 #include <stddef.h>
 
-#include <app_cfg.h>
-#include <board_pins.h>
 #include <heater_output.h>
-#include <ws/hal/stm32f7/gpio.h>
-#include <ws/hal/stm32f7/timer.h>
 
-static ws_gpio_t s_ssr_pin = {
-    .port = WS_BOARD_SSR_PORT,
-    .pin = WS_BOARD_SSR_PIN,
-};
-static bool s_ssr_hw_ready = false;
-
-static ws_timer_t s_hw_timer;
-static ws_heater_output_t *s_hw_timer_owner = NULL;
-
-static void s_write_ssr(const ws_heater_output_t *out, bool on)
+static uint32_t s_lock(const ws_heater_output_t *out)
 {
-    if (out != NULL && out->cfg.write_ssr != NULL) {
-        out->cfg.write_ssr(out->cfg.write_ssr_ctx, on);
-        return;
+    return (out->cfg.lock != NULL) ? out->cfg.lock() : 0u;
+}
+
+static void s_unlock(const ws_heater_output_t *out, uint32_t state)
+{
+    if (out->cfg.unlock != NULL) {
+        out->cfg.unlock(state);
     }
-    if (s_ssr_hw_ready) {
-        (void)ws_gpio_write(&s_ssr_pin, on);
+}
+
+/* Every helper below runs with the lock held. */
+
+static void s_drive_ssr(ws_heater_output_t *out, bool on)
+{
+    if (!on && out->st.ssr_on) {
+        out->st.min_off_remaining_ms = out->cfg.min_off_ms;
     }
+    out->st.ssr_on = on;
+    out->cfg.write_ssr(out->cfg.write_ssr_ctx, on);
+}
+
+static void s_zero_duty(ws_heater_output_t *out)
+{
+    out->st.pending_duty_permille = 0u;
+    out->st.active_duty_permille = 0u;
+    out->st.active_on_ms = 0u;
+    s_drive_ssr(out, false);
+}
+
+static void s_shut_down(ws_heater_output_t *out)
+{
+    out->st.enabled = false;
+    if (out->tick_running) {
+        out->cfg.tick_stop(out->cfg.tick_ctx);
+        out->tick_running = false;
+    }
+    s_zero_duty(out);
+    out->window_active = false;
+    out->st.window_elapsed_ms = 0u;
+    out->command_age_ms = 0u;
 }
 
 static void s_decrement_min_off(ws_heater_output_t *out)
 {
-    const uint32_t rem = out->min_off_remaining_ms;
+    const uint32_t rem = out->st.min_off_remaining_ms;
     const uint32_t step = out->cfg.tick_ms;
-    out->min_off_remaining_ms = (rem > step) ? (rem - step) : 0u;
+    out->st.min_off_remaining_ms = (rem > step) ? (rem - step) : 0u;
 }
 
 static uint32_t s_compute_window_on_ms(const ws_heater_output_t *out, uint16_t duty_permille)
@@ -69,16 +86,18 @@ static uint32_t s_compute_window_on_ms(const ws_heater_output_t *out, uint16_t d
 
 static bool s_validate_cfg(const ws_heater_output_cfg_t *cfg, uint32_t *out_max_nonfull_on_ms)
 {
-    if (cfg == NULL || out_max_nonfull_on_ms == NULL) {
+    if (cfg == NULL || cfg->write_ssr == NULL || cfg->command_timeout_ms == 0u) {
         return false;
     }
-    if (cfg->window_ms == 0u || cfg->tick_ms == 0u) {
+    if ((cfg->tick_start == NULL) != (cfg->tick_stop == NULL) ||
+        (cfg->lock == NULL) != (cfg->unlock == NULL)) {
         return false;
     }
-    if (cfg->tick_ms > (UINT32_MAX / 1000u)) {
+    /* A tick source runs in another context, so it is never safe without a lock. */
+    if (cfg->tick_start != NULL && cfg->lock == NULL) {
         return false;
     }
-    if ((cfg->window_ms % cfg->tick_ms) != 0u) {
+    if (cfg->window_ms == 0u || cfg->tick_ms == 0u || (cfg->window_ms % cfg->tick_ms) != 0u) {
         return false;
     }
 
@@ -86,20 +105,17 @@ static bool s_validate_cfg(const ws_heater_output_cfg_t *cfg, uint32_t *out_max_
     if (total_ticks < 2u) {
         return false;
     }
-
     if (cfg->min_off_ms >= cfg->window_ms || cfg->min_on_ms >= cfg->window_ms) {
         return false;
     }
 
+    /* Round up without the overflow of (ms + tick - 1). */
     const uint32_t min_off_ticks =
-        (cfg->min_off_ms == 0u) ? 0u : ((cfg->min_off_ms + cfg->tick_ms - 1u) / cfg->tick_ms);
+        (cfg->min_off_ms / cfg->tick_ms) + (((cfg->min_off_ms % cfg->tick_ms) != 0u) ? 1u : 0u);
     const uint32_t min_on_ticks =
-        (cfg->min_on_ms == 0u) ? 0u : ((cfg->min_on_ms + cfg->tick_ms - 1u) / cfg->tick_ms);
-
-    if (min_off_ticks >= total_ticks || min_on_ticks >= total_ticks) {
-        return false;
-    }
-    if (((uint64_t)min_on_ticks + (uint64_t)min_off_ticks) > (uint64_t)total_ticks) {
+        (cfg->min_on_ms / cfg->tick_ms) + (((cfg->min_on_ms % cfg->tick_ms) != 0u) ? 1u : 0u);
+    if (min_off_ticks >= total_ticks || min_on_ticks >= total_ticks ||
+        min_on_ticks > (total_ticks - min_off_ticks)) {
         return false;
     }
 
@@ -107,24 +123,14 @@ static bool s_validate_cfg(const ws_heater_output_cfg_t *cfg, uint32_t *out_max_
     return true;
 }
 
-static void s_timer_isr_cb(void *ctx)
-{
-    ws_heater_output_t *out = (ws_heater_output_t *)ctx;
-    ws_heater_output_tick(out);
-}
-
 ws_heater_output_cfg_t ws_heater_output_default_cfg(void)
 {
     return (ws_heater_output_cfg_t){
-        .window_ms = WS_CFG_HEATER_WINDOW_MS,
-        .tick_ms = WS_CFG_HEATER_TICK_MS,
-        .min_off_ms = WS_CFG_HEATER_MIN_OFF_MS,
-        .min_on_ms = WS_CFG_HEATER_MIN_ON_MS,
-        .use_hw_timer = true,
-        .write_ssr = NULL,
-        .write_ssr_ctx = NULL,
-        .on_window = NULL,
-        .on_window_ctx = NULL,
+        .window_ms = 2000u,
+        .tick_ms = 20u,
+        .min_off_ms = 200u,
+        .min_on_ms = 100u,
+        .command_timeout_ms = 3000u,
     };
 }
 
@@ -134,135 +140,61 @@ ws_heater_output_error_t ws_heater_output_init(ws_heater_output_t *out,
     uint32_t max_nonfull_on_ms = 0u;
     if (out == NULL || !s_validate_cfg(cfg, &max_nonfull_on_ms)) {
         return WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_BAD_CONFIG, WS_SEVERITY_RECOVERABLE,
-                      "invalid heater_output handle or timing geometry", "heater_output.init");
+                      "invalid heater_output handle or config", "heater_output.init");
     }
 
-    /* Stop any active TIM6 binding before touching state so no ISR fires mid-init. */
-    if (cfg->use_hw_timer && s_hw_timer.initialized) {
-        (void)ws_timer_stop(&s_hw_timer);
-        if (s_hw_timer_owner != NULL) {
-            s_hw_timer_owner->hw_timer_running = false;
-        }
-    }
+    /* Shut a live instance down through its old hooks before replacing them. */
+    const bool was_live = out->st.initialized;
+    ws_heater_output_force_off(out);
+    const uint32_t min_off_remaining_ms = was_live ? out->st.min_off_remaining_ms : 0u;
 
-    if (cfg->write_ssr == NULL) {
-        const ws_gpio_cfg_t ssr_cfg = {
-            .mode = WS_GPIO_MODE_OUTPUT_PP,
-            .pull = WS_GPIO_PULL_DOWN,
-            .speed = WS_GPIO_SPEED_LOW,
-            .af = 0u,
-        };
-        if (WS_FAILED(ws_gpio_init(&s_ssr_pin, &ssr_cfg)) ||
-            WS_FAILED(ws_gpio_write(&s_ssr_pin, false))) {
-            return WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_HW_FAULT, WS_SEVERITY_FATAL,
-                          "heater_output " WS_BOARD_SSR_NAME " SSR GPIO init failed",
-                          "heater_output.init");
-        }
-        s_ssr_hw_ready = true;
-    }
-
-    out->cfg = *cfg;
-    out->max_nonfull_on_ms = max_nonfull_on_ms;
-    out->initialized = false;
-    out->enabled = false;
-    out->ssr_on = false;
-    out->window_active = false;
-    out->immediate_off_req = false;
-    out->hw_timer_running = false;
-    out->active_duty_permille = 0u;
-    out->pending_duty_permille = 0u;
-    out->active_on_ms = 0u;
-    out->window_elapsed_ms = 0u;
-    out->min_off_remaining_ms = 0u;
-    out->window_count = 0u;
-
-    /* Default-OFF invariant: physical SSR is forced LOW before init returns. */
-    s_write_ssr(out, false);
-
-    if (cfg->use_hw_timer) {
-        const ws_timer_cfg_t tcfg = {
-            .instance = WS_TIMER_6,
-            .period_us = cfg->tick_ms * 1000u,
-            .tim_clk_hz = 0u, /* auto-query ws_rcc_apb1_tim_hz() */
-            .callback = s_timer_isr_cb,
-            .cb_ctx = out,
-        };
-        if (WS_FAILED(ws_timer_init(&s_hw_timer, &tcfg))) {
-            return WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_HW_FAULT, WS_SEVERITY_FATAL,
-                          "heater_output TIM6 init failed", "heater_output.init");
-        }
-        s_hw_timer_owner = out;
-    }
-
-    out->initialized = true;
+    const uint32_t key = (cfg->lock != NULL) ? cfg->lock() : 0u;
+    *out = (ws_heater_output_t){
+        .cfg = *cfg,
+        .max_nonfull_on_ms = max_nonfull_on_ms,
+        .st = { .initialized = true,
+                .inhibited = true,
+                .min_off_remaining_ms = min_off_remaining_ms },
+    };
+    s_drive_ssr(out, false);
+    s_unlock(out, key);
     return WS_ERR_OK(ws_heater_output_error_t);
 }
 
 ws_heater_output_error_t ws_heater_output_enable(ws_heater_output_t *out, bool enable)
 {
-    if (out == NULL || !out->initialized) {
+    if (out == NULL || !out->st.initialized) {
         return WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_NOT_INIT, WS_SEVERITY_RECOVERABLE,
                       "heater_output not initialized", "heater_output.enable");
     }
 
+    ws_heater_output_error_t err = WS_ERR_OK(ws_heater_output_error_t);
+    const uint32_t key = s_lock(out);
     if (!enable) {
-        const bool was_enabled = out->enabled;
-        out->enabled = false;
-        out->immediate_off_req = true;
-        atomic_signal_fence(memory_order_seq_cst);
-
-        if (out->cfg.use_hw_timer && s_hw_timer_owner == out && out->hw_timer_running) {
-            (void)ws_timer_stop(&s_hw_timer);
-            out->hw_timer_running = false;
+        s_shut_down(out);
+    } else if (out->st.inhibited) {
+        err = WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_INHIBITED, WS_SEVERITY_DEGRADED,
+                     "heater_output safety kill is latched", "heater_output.enable");
+    } else if (!out->st.enabled) {
+        out->window_active = false;
+        out->st.window_elapsed_ms = 0u;
+        out->st.enabled = true;
+        if (out->cfg.tick_start != NULL) {
+            out->tick_running = out->cfg.tick_start(out->cfg.tick_ctx);
+            if (!out->tick_running) {
+                s_shut_down(out);
+                err = WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_HW_FAULT, WS_SEVERITY_FATAL,
+                             "heater_output tick start failed", "heater_output.enable");
+            }
         }
-
-        s_write_ssr(out, false);
-        if (out->ssr_on) {
-            out->ssr_on = false;
-            out->min_off_remaining_ms = out->cfg.min_off_ms;
-        }
-        if (was_enabled) {
-            out->active_duty_permille = 0u;
-            out->active_on_ms = 0u;
-            out->window_elapsed_ms = 0u;
-            out->window_active = false;
-        }
-        out->immediate_off_req = false;
-        return WS_ERR_OK(ws_heater_output_error_t);
     }
-
-    if (out->enabled) {
-        return WS_ERR_OK(ws_heater_output_error_t);
-    }
-
-    out->window_active = false;
-    out->window_elapsed_ms = 0u;
-    out->active_duty_permille = 0u;
-    out->active_on_ms = 0u;
-    out->immediate_off_req = false;
-    out->enabled = true;
-    atomic_signal_fence(memory_order_seq_cst);
-
-    if (out->cfg.use_hw_timer) {
-        if (s_hw_timer_owner != out) {
-            out->enabled = false;
-            return WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_HW_FAULT, WS_SEVERITY_RECOVERABLE,
-                          "TIM6 owned by another heater_output instance", "heater_output.enable");
-        }
-        if (WS_FAILED(ws_timer_start(&s_hw_timer))) {
-            out->enabled = false;
-            return WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_HW_FAULT, WS_SEVERITY_FATAL,
-                          "heater_output TIM6 start failed", "heater_output.enable");
-        }
-        out->hw_timer_running = true;
-    }
-
-    return WS_ERR_OK(ws_heater_output_error_t);
+    s_unlock(out, key);
+    return err;
 }
 
 ws_heater_output_error_t ws_heater_output_set_duty(ws_heater_output_t *out, uint16_t duty_permille)
 {
-    if (out == NULL || !out->initialized) {
+    if (out == NULL || !out->st.initialized) {
         return WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_NOT_INIT, WS_SEVERITY_RECOVERABLE,
                       "heater_output not initialized", "heater_output.set_duty");
     }
@@ -271,136 +203,111 @@ ws_heater_output_error_t ws_heater_output_set_duty(ws_heater_output_t *out, uint
                       "duty_permille exceeds 1000", "heater_output.set_duty");
     }
 
-    out->pending_duty_permille = duty_permille;
-
-    /* Duty 0 cuts physical SSR OFF immediately (never waits up to 2 s for window end). */
+    ws_heater_output_error_t err = WS_ERR_OK(ws_heater_output_error_t);
+    const uint32_t key = s_lock(out);
     if (duty_permille == 0u) {
-        if (out->cfg.use_hw_timer && out->hw_timer_running) {
-            /* Lock-free handoff to TIM6 ISR: flag first, then force physical SSR LOW. */
-            out->immediate_off_req = true;
-            atomic_signal_fence(memory_order_seq_cst);
-            s_write_ssr(out, false);
-        } else {
-            s_write_ssr(out, false);
-            if (out->ssr_on) {
-                out->ssr_on = false;
-                out->min_off_remaining_ms = out->cfg.min_off_ms;
-            }
-            out->active_duty_permille = 0u;
-            out->active_on_ms = 0u;
-        }
+        /* Never waits up to 2 s for the window to end. */
+        s_zero_duty(out);
+        out->command_age_ms = 0u;
+        out->st.command_expired = false;
+    } else if (out->st.inhibited) {
+        err = WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_INHIBITED, WS_SEVERITY_DEGRADED,
+                     "heater_output safety kill is latched", "heater_output.set_duty");
+    } else {
+        out->st.pending_duty_permille = duty_permille;
+        out->command_age_ms = 0u;
+        out->st.command_expired = false;
     }
-
-    return WS_ERR_OK(ws_heater_output_error_t);
+    s_unlock(out, key);
+    return err;
 }
 
 void ws_heater_output_force_off(ws_heater_output_t *out)
 {
-    if (out == NULL || !out->initialized) {
-        if (s_ssr_hw_ready) {
-            (void)ws_gpio_write(&s_ssr_pin, false);
-        }
+    if (out == NULL || !out->st.initialized) {
         return;
     }
+    const uint32_t key = s_lock(out);
+    out->st.inhibited = true;
+    s_shut_down(out);
+    s_unlock(out, key);
+}
 
-    out->enabled = false;
-    out->pending_duty_permille = 0u;
-    out->immediate_off_req = true;
-    atomic_signal_fence(memory_order_seq_cst);
-
-    if (out->cfg.use_hw_timer && s_hw_timer_owner == out && out->hw_timer_running) {
-        (void)ws_timer_stop(&s_hw_timer);
-        out->hw_timer_running = false;
+void ws_heater_output_release(ws_heater_output_t *out)
+{
+    if (out == NULL || !out->st.initialized) {
+        return;
     }
-
-    s_write_ssr(out, false);
-    if (out->ssr_on) {
-        out->ssr_on = false;
-        out->min_off_remaining_ms = out->cfg.min_off_ms;
-    }
-    out->active_duty_permille = 0u;
-    out->active_on_ms = 0u;
-    out->window_elapsed_ms = 0u;
-    out->window_active = false;
-    out->immediate_off_req = false;
+    const uint32_t key = s_lock(out);
+    out->st.inhibited = false;
+    s_unlock(out, key);
 }
 
 void ws_heater_output_tick(ws_heater_output_t *out)
 {
-    if (out == NULL || !out->initialized) {
+    if (out == NULL || !out->st.initialized) {
         return;
     }
 
-    /* Consume any thread-context immediate-OFF request before evaluating the slot. */
-    if (out->immediate_off_req) {
-        out->immediate_off_req = false;
-        s_write_ssr(out, false);
-        if (out->ssr_on) {
-            out->ssr_on = false;
-            out->min_off_remaining_ms = out->cfg.min_off_ms;
-        }
-        out->active_duty_permille = 0u;
-        out->active_on_ms = 0u;
-    }
+    bool window_started = false;
+    uint16_t window_duty = 0u;
+    uint32_t window_count = 0u;
 
-    if (!out->enabled) {
-        if (out->ssr_on) {
-            out->ssr_on = false;
-            out->min_off_remaining_ms = out->cfg.min_off_ms;
-        }
-        s_write_ssr(out, false);
+    const uint32_t key = s_lock(out);
+    if (!out->st.enabled) {
+        s_drive_ssr(out, false);
         s_decrement_min_off(out);
+        s_unlock(out, key);
         return;
     }
 
-    /* Start a new window at enable or window boundary, latching pending duty atomically. */
-    if (!out->window_active || out->window_elapsed_ms >= out->cfg.window_ms) {
-        const uint16_t latched_duty = out->pending_duty_permille;
-        out->window_active = true;
-        out->window_elapsed_ms = 0u;
-        out->active_duty_permille = latched_duty;
-        out->active_on_ms = s_compute_window_on_ms(out, latched_duty);
-        out->window_count += 1u;
-
-        if (out->cfg.on_window != NULL) {
-            out->cfg.on_window(out->cfg.on_window_ctx, latched_duty, out->cfg.window_ms,
-                               out->window_count);
-        }
-    }
-
-    const bool want_on = (out->window_elapsed_ms < out->active_on_ms);
-    if (want_on) {
-        if (out->ssr_on) {
-            s_write_ssr(out, true);
+    /* Dead-man check: a duty nobody refreshes is dropped before it can drive this slot. */
+    if (out->st.pending_duty_permille != 0u) {
+        if (out->command_age_ms >= out->cfg.command_timeout_ms) {
+            s_zero_duty(out);
+            out->st.command_expired = true;
         } else {
-            const uint32_t remaining_on_ms = out->active_on_ms - out->window_elapsed_ms;
-            const bool pulse_wide_enough =
-                (out->active_duty_permille >= WS_HEATER_DUTY_MAX_PERMILLE) ||
-                (remaining_on_ms >= out->cfg.min_on_ms);
-            if (out->min_off_remaining_ms == 0u && pulse_wide_enough) {
-                out->ssr_on = true;
-                s_write_ssr(out, true);
-            } else {
-                s_write_ssr(out, false);
-                s_decrement_min_off(out);
-            }
+            const uint32_t room = UINT32_MAX - out->command_age_ms;
+            out->command_age_ms += (out->cfg.tick_ms < room) ? out->cfg.tick_ms : room;
         }
-    } else {
-        if (out->ssr_on) {
-            out->ssr_on = false;
-            out->min_off_remaining_ms = out->cfg.min_off_ms;
-        }
-        s_write_ssr(out, false);
-        s_decrement_min_off(out);
     }
 
-    out->window_elapsed_ms += out->cfg.tick_ms;
+    if (!out->window_active || out->st.window_elapsed_ms >= out->cfg.window_ms) {
+        out->window_active = true;
+        out->st.window_elapsed_ms = 0u;
+        out->st.active_duty_permille = out->st.pending_duty_permille;
+        out->st.active_on_ms = s_compute_window_on_ms(out, out->st.active_duty_permille);
+        out->st.window_count += 1u;
+        window_started = true;
+        window_duty = out->st.active_duty_permille;
+        window_count = out->st.window_count;
+    }
+
+    bool drive_on = out->st.window_elapsed_ms < out->st.active_on_ms;
+    if (drive_on && !out->st.ssr_on) {
+        /* Turning on: honour the minimum off time, and skip a remainder too short to be useful. */
+        const uint32_t remaining_on_ms = out->st.active_on_ms - out->st.window_elapsed_ms;
+        const bool pulse_wide_enough =
+            (out->st.active_duty_permille >= WS_HEATER_DUTY_MAX_PERMILLE) ||
+            (remaining_on_ms >= out->cfg.min_on_ms);
+        drive_on = (out->st.min_off_remaining_ms == 0u) && pulse_wide_enough;
+    }
+    s_drive_ssr(out, drive_on);
+    if (!drive_on) {
+        s_decrement_min_off(out);
+    }
+    out->st.window_elapsed_ms += out->cfg.tick_ms;
+    s_unlock(out, key);
+
+    if (window_started && out->cfg.on_window != NULL) {
+        out->cfg.on_window(out->cfg.on_window_ctx, window_duty, out->cfg.window_ms, window_count);
+    }
 }
 
 bool ws_heater_output_is_on(const ws_heater_output_t *out)
 {
-    return (out != NULL) && out->initialized && out->enabled && out->ssr_on &&
-           !out->immediate_off_req;
+    ws_heater_output_state_t state;
+    return WS_OK(ws_heater_output_get_state(out, &state)) && state.ssr_on;
 }
 
 ws_heater_output_error_t ws_heater_output_get_state(const ws_heater_output_t *out,
@@ -410,17 +317,8 @@ ws_heater_output_error_t ws_heater_output_get_state(const ws_heater_output_t *ou
         return WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_BAD_CONFIG, WS_SEVERITY_RECOVERABLE,
                       "NULL handle or state pointer", "heater_output.get_state");
     }
-
-    *state = (ws_heater_output_state_t){
-        .initialized = out->initialized,
-        .enabled = out->enabled,
-        .ssr_on = out->initialized && out->enabled && out->ssr_on && !out->immediate_off_req,
-        .active_duty_permille = out->active_duty_permille,
-        .pending_duty_permille = out->pending_duty_permille,
-        .active_on_ms = out->active_on_ms,
-        .window_elapsed_ms = out->window_elapsed_ms,
-        .min_off_remaining_ms = out->min_off_remaining_ms,
-        .window_count = out->window_count,
-    };
+    const uint32_t key = s_lock(out);
+    *state = out->st;
+    s_unlock(out, key);
     return WS_ERR_OK(ws_heater_output_error_t);
 }

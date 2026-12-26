@@ -228,6 +228,14 @@
 - **Depends:** P0.S4.T1.
 - **Learn:** time-proportional control of a zero-crossing SSR — why fast PWM is wrong here.
 
+**P3.S1.T2 — heater safety interlock *(added 2026-12-26 after the full-repo audit; must close before `P3.S2.T2`)***
+- **Deliverable:** one owner for the SSR pin (`ws_board`); latched safety kill in `heater_output` that only `safety_monitor` releases; command timeout; `F15`/`F16` plausibility checks; IWDG, CPU fault handlers and reset-cause banner; injected bus locking.
+- **Outputs:** `boards/common/**`, `src/drivers/heater_output/**`, `src/systems/{safety_monitor,temp_sampling}/**`, `src/app/app_api.c`, tests, `hardware/safety/**`; upstream `ws-hal-stm32f7-embedded-c` `v0.5.0` and `ws-bus-embedded-c` `v0.2.0`.
+- **Tests:** `heater_safety_integration_test` judges the physical pin; on target, the `target-drill` bench drill (`docs/test_guide.md`).
+- **Contract for `P3.S2`:** call `ws_heater_output_set_duty()` at least once a second; publish `HeaterWindowUpdated` from the `oven_control` task, **never** from the heater tick interrupt; treat `WS_HEATER_OUT_INHIBITED` as an aborted run. Before running `safety_monitor` as its own task, keep the watchdog feed tied to every critical task, not only the main loop.
+- **Depends:** P3.S1.T1.
+- **Learn:** two drivers that each pass their tests can still defeat each other when wired together.
+
 ### S3.2 Control system
 
 **P3.S2.T1 — profile engine & built-in/RAM profiles**

@@ -72,6 +72,20 @@
       }
     },
     {
+      "name": "target-drill",
+      "displayName": "Target NUCLEO-F767ZI fault drill (SELV bench only)",
+      "description": "Hangs and faults the MCU with the SSR ON to prove the watchdog and fault handlers; never use with mains",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-arm-none-eabi.cmake",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "REFLOW_BOARD": "nucleo_f767zi",
+        "REFLOW_FAULT_DRILL": "ON"
+      }
+    },
+    {
       "name": "target-disco-debug",
       "displayName": "Target STM32F746G-DISCO debug build",
       "description": "Cross-compiled ARM Cortex-M7 (STM32F746NGH6, fpv5-sp-d16) debug firmware ELF",
@@ -104,6 +118,7 @@
     { "name": "host-disco-debug", "configurePreset": "host-disco-debug" },
     { "name": "target-debug", "configurePreset": "target-debug" },
     { "name": "target-release", "configurePreset": "target-release" },
+    { "name": "target-drill", "configurePreset": "target-drill" },
     { "name": "target-disco-debug", "configurePreset": "target-disco-debug" },
     { "name": "target-disco-release", "configurePreset": "target-disco-release" }
   ],

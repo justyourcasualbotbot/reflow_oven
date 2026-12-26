@@ -20,10 +20,24 @@
 #define WS_CFG_SAFETY_STALE_TIMEOUT_MS 1000u
 #define WS_CFG_SAFETY_OUTPUT_TIMEOUT_MS 5000u
 
+/* Plausibility checks (F15 no temperature rise, F16 heating while commanded OFF).
+ * PROVISIONAL: tune on the dummy load (P3.S4.T1) and again in the real oven (P5.S4.T2). */
+#define WS_CFG_SAFETY_NO_RISE_WINDOW_MS 60000u
+#define WS_CFG_SAFETY_NO_RISE_MIN_CENTI_C 300 /* 3.00 C expected per minute at high duty */
+#define WS_CFG_SAFETY_NO_RISE_DUTY_PERCENT 80u
+#define WS_CFG_SAFETY_IDLE_RISE_GRACE_MS 60000u /* residual element heat after switching OFF */
+#define WS_CFG_SAFETY_IDLE_RISE_WINDOW_MS 120000u /* sliding: catches 0.25 C/s and faster */
+#define WS_CFG_SAFETY_IDLE_RISE_MAX_CENTI_C 3000 /* 30.00 C: above a warm-hand pinch test */
+
+/* Hardware watchdog, nominal. The LSI clock makes the real value about 680..1890 ms, and one
+ * loop turn must stay below the short end (100 ms delay + 100 ms console + 10 ms SPI). */
+#define WS_CFG_WATCHDOG_TIMEOUT_MS 1000u
+
 /* Phase 3 heater output defaults (50 Hz NZ mains -> 20 ms full cycle, 2 s control window). */
 #define WS_CFG_HEATER_WINDOW_MS 2000u
 #define WS_CFG_HEATER_TICK_MS 20u
 #define WS_CFG_HEATER_MIN_OFF_MS 200u
 #define WS_CFG_HEATER_MIN_ON_MS 100u
+#define WS_CFG_HEATER_COMMAND_TIMEOUT_MS 3000u /* 3 missed 1 Hz control updates */
 
 #endif /* WS_APP_CFG_H */

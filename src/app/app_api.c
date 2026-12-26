@@ -4,7 +4,8 @@
  *
  * Physically HAL-free: includes only <user_api.h>, <board.h>, <app_cfg.h>,
  * behavioral driver/system headers, and non-HAL base libraries. Wires board
- * startup, MAX31855 sensing, temp_sampling, safety_monitor, and bus once at boot.
+ * startup, MAX31855 sensing, temp_sampling, safety_monitor, heater_output, and bus once
+ * at boot. The heater stays disabled: oven_control (P3.S2) will enable it.
  */
 #include <stdbool.h>
 #include <stddef.h>
@@ -12,6 +13,7 @@
 
 #include <app_cfg.h>
 #include <board.h>
+#include <heater_output.h>
 #include <max31855.h>
 #include <reflow_events.h>
 #include <safety_monitor.h>
@@ -22,21 +24,61 @@
 static const ws_bus_cfg_t k_bus_cfg = {
     .max_subscribers = 8u,
     .now_us = ws_board_time_us,
+    .lock = ws_board_irq_save,
+    .unlock = ws_board_irq_restore,
 };
 
 static ws_bus_t s_bus;
 static ws_temp_sampling_t s_temp_sampling;
 static ws_safety_monitor_t s_safety_monitor;
+static ws_heater_output_t s_heater;
 static bool s_running = false;
 static bool s_hello_emitted = false;
 #if !defined(REFLOW_PLATFORM_HOST)
 static ws_time_ms_t s_last_telemetry_ms = 0u;
 #endif
 
-static void s_force_ssr_off(void *ctx)
+/** Latch the heater driver OFF, then drive the pin LOW even if that driver never initialized. */
+static void s_kill_heater(void *ctx)
 {
     (void)ctx;
+    ws_heater_output_force_off(&s_heater);
     ws_board_ssr_set(false);
+}
+
+static void s_release_heater(void *ctx)
+{
+    (void)ctx;
+    ws_heater_output_release(&s_heater);
+}
+
+static void s_write_ssr(void *ctx, bool on)
+{
+    (void)ctx;
+    ws_board_ssr_set(on);
+}
+
+static void s_heater_tick(void *ctx)
+{
+    ws_heater_output_tick((ws_heater_output_t *)ctx);
+}
+
+static bool s_heater_init(void)
+{
+    const ws_heater_output_cfg_t cfg = {
+        .window_ms = WS_CFG_HEATER_WINDOW_MS,
+        .tick_ms = WS_CFG_HEATER_TICK_MS,
+        .min_off_ms = WS_CFG_HEATER_MIN_OFF_MS,
+        .min_on_ms = WS_CFG_HEATER_MIN_ON_MS,
+        .command_timeout_ms = WS_CFG_HEATER_COMMAND_TIMEOUT_MS,
+        .write_ssr = s_write_ssr,
+        .tick_start = ws_board_heater_tick_start,
+        .tick_stop = ws_board_heater_tick_stop,
+        .lock = ws_board_irq_save,
+        .unlock = ws_board_irq_restore,
+    };
+    return WS_OK(ws_heater_output_init(&s_heater, &cfg)) &&
+           WS_OK(ws_board_heater_tick_init(WS_CFG_HEATER_TICK_MS, s_heater_tick, &s_heater));
 }
 
 #if !defined(REFLOW_PLATFORM_HOST) && WS_CFG_CONSOLE_ENABLE
@@ -169,13 +211,18 @@ ws_app_error_t ws_app_start(const char *config_path)
         return WS_ERR(ws_app_error_t, WS_APP_BOARD_INIT_FAILED, WS_SEVERITY_FATAL,
                       "board startup failed", "ws_app.start");
     }
+    if (!s_heater_init()) {
+        s_kill_heater(NULL);
+        return WS_ERR(ws_app_error_t, WS_APP_BOARD_INIT_FAILED, WS_SEVERITY_FATAL,
+                      "heater output init failed", "ws_app.start");
+    }
     if (WS_FAILED(ws_max31855_hw_init())) {
-        ws_board_ssr_set(false);
+        s_kill_heater(NULL);
         return WS_ERR(ws_app_error_t, WS_APP_BOARD_INIT_FAILED, WS_SEVERITY_FATAL,
                       "MAX31855 SPI init failed", "ws_app.start");
     }
     if (WS_FAILED(ws_bus_init(&s_bus, &k_bus_cfg))) {
-        ws_board_ssr_set(false);
+        s_kill_heater(NULL);
         return WS_ERR(ws_app_error_t, WS_APP_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
                       "bus init failed", "ws_app.start");
     }
@@ -193,13 +240,21 @@ ws_app_error_t ws_app_start(const char *config_path)
     const ws_safety_cfg_t safety_cfg = {
         .bus = &s_bus,
         .now_us = ws_board_time_us,
-        .force_output_off = s_force_ssr_off,
+        .force_output_off = s_kill_heater,
         .force_output_off_ctx = NULL,
+        .release_output = s_release_heater,
+        .release_output_ctx = NULL,
         .max_temp_centi_c = WS_CFG_SAFETY_MAX_TEMP_CENTI_C,
         .max_runaway_slope_centi_c_per_min = WS_CFG_SAFETY_RUNAWAY_CENTI_C_PER_MIN,
         .runaway_window_ms = WS_CFG_SAFETY_RUNAWAY_WINDOW_MS,
         .sensor_stale_timeout_ms = WS_CFG_SAFETY_STALE_TIMEOUT_MS,
         .output_timeout_ms = WS_CFG_SAFETY_OUTPUT_TIMEOUT_MS,
+        .no_rise_window_ms = WS_CFG_SAFETY_NO_RISE_WINDOW_MS,
+        .no_rise_min_centi_c = WS_CFG_SAFETY_NO_RISE_MIN_CENTI_C,
+        .no_rise_duty_percent = WS_CFG_SAFETY_NO_RISE_DUTY_PERCENT,
+        .idle_rise_grace_ms = WS_CFG_SAFETY_IDLE_RISE_GRACE_MS,
+        .idle_rise_window_ms = WS_CFG_SAFETY_IDLE_RISE_WINDOW_MS,
+        .idle_rise_max_centi_c = WS_CFG_SAFETY_IDLE_RISE_MAX_CENTI_C,
     };
 
     if (WS_FAILED(ws_temp_sampling_setup(&s_temp_sampling, &temp_cfg)) ||
@@ -208,9 +263,15 @@ ws_app_error_t ws_app_start(const char *config_path)
         WS_FAILED(s_safety_monitor.vtable->initialize(&s_safety_monitor, config_path, NULL)) ||
         WS_FAILED(s_temp_sampling.vtable->start(&s_temp_sampling)) ||
         WS_FAILED(s_safety_monitor.vtable->start(&s_safety_monitor))) {
-        ws_board_ssr_set(false);
+        s_kill_heater(NULL);
         return WS_ERR(ws_app_error_t, WS_APP_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
                       "sensing/safety system startup failed", "ws_app.start");
+    }
+
+    if (WS_FAILED(ws_board_watchdog_start(WS_CFG_WATCHDOG_TIMEOUT_MS))) {
+        s_kill_heater(NULL);
+        return WS_ERR(ws_app_error_t, WS_APP_BOARD_INIT_FAILED, WS_SEVERITY_FATAL,
+                      "hardware watchdog start failed", "ws_app.start");
     }
 
     s_running = true;
@@ -223,6 +284,12 @@ ws_app_error_t ws_app_start(const char *config_path)
 
 #if WS_CFG_CONSOLE_ENABLE
     (void)ws_board_console_write("reflow_oven: hello world\n");
+    (void)ws_board_console_write("last reset: ");
+    (void)ws_board_console_write(ws_board_reset_cause());
+    (void)ws_board_console_write("\n");
+#if defined(REFLOW_FAULT_DRILL)
+    ws_board_fault_drill();
+#endif
     s_hello_emitted = true;
 #endif
     return WS_ERR_OK(ws_app_error_t);
@@ -236,7 +303,7 @@ ws_app_error_t ws_app_stop(void)
     }
     (void)s_safety_monitor.vtable->stop(&s_safety_monitor);
     (void)s_temp_sampling.vtable->stop(&s_temp_sampling);
-    ws_board_ssr_set(false);
+    s_kill_heater(NULL);
     s_running = false;
     return WS_ERR_OK(ws_app_error_t);
 }
@@ -279,8 +346,12 @@ void ws_app_step(void)
         return;
     }
     (void)ws_bus_dispatch(&s_bus);
-    (void)ws_temp_sampling_step(&s_temp_sampling, NULL);
-    (void)ws_safety_monitor_step(&s_safety_monitor);
+    const bool sampled_ok = WS_OK(ws_temp_sampling_step(&s_temp_sampling, NULL));
+    const bool safety_ok = WS_OK(ws_safety_monitor_step(&s_safety_monitor));
+    if (sampled_ok && safety_ok) {
+        /* The only feed: sensing and every safety check completed this turn. */
+        ws_board_watchdog_feed();
+    }
     ws_board_led_set(WS_BOARD_LED_FAULT, ws_safety_monitor_active_mask(&s_safety_monitor) != 0u);
 
 #if defined(REFLOW_PLATFORM_HOST)
@@ -299,7 +370,7 @@ void ws_app_step(void)
 
 void ws_app_panic(const char *reason)
 {
-    ws_board_ssr_set(false);
+    s_kill_heater(NULL);
     ws_board_led_set(WS_BOARD_LED_STATUS, false);
     ws_board_led_set(WS_BOARD_LED_FAULT, true);
     s_running = false;
@@ -311,6 +382,7 @@ void ws_app_panic(const char *reason)
     (void)reason;
 #endif
 #if !defined(REFLOW_PLATFORM_HOST)
+    /* Heater latched OFF. If the watchdog is already running it resets the MCU from here. */
     for (;;) {
         ws_board_ssr_set(false);
     }

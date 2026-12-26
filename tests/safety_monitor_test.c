@@ -56,6 +56,7 @@ static void s_pub_sample(ws_temp_centi_c_t temp, ws_temp_sample_validity_t valid
 {
     const ws_temp_sample_msg_t msg = {
         .temp_centi_c = temp,
+        .raw_temp_centi_c = temp,
         .internal_centi_c = 2500,
         .sample_time_ms = (ws_time_ms_t)(s_sim_us / UINT64_C(1000)),
         .validity = (uint8_t)validity,
@@ -429,6 +430,7 @@ static void test_staleness_clear_guards_and_uint32_wrap(void)
     s_sim_us = UINT64_C(2500000);
     const ws_temp_sample_msg_t stale_cool = {
         .temp_centi_c = 20000,
+        .raw_temp_centi_c = 20000,
         .internal_centi_c = 2500,
         .sample_time_ms = 100u,
         .validity = (uint8_t)WS_TEMP_VALID,
@@ -500,6 +502,267 @@ static void test_staleness_clear_guards_and_uint32_wrap(void)
     TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
 }
 
+static const ws_safety_cfg_t k_plausibility_cfg = {
+    .bus = &s_bus,
+    .now_us = s_now_us,
+    .force_output_off = s_force_ssr_off,
+    .max_temp_centi_c = 28000,
+    .max_runaway_slope_centi_c_per_min = 24000,
+    .runaway_window_ms = 1000u,
+    .sensor_stale_timeout_ms = 1000u,
+    .output_timeout_ms = 5000u,
+    .no_rise_window_ms = 60000u,
+    .no_rise_min_centi_c = 300,
+    .no_rise_duty_percent = 80u,
+    .idle_rise_grace_ms = 60000u,
+    .idle_rise_window_ms = 120000u,
+    .idle_rise_max_centi_c = 3000,
+};
+
+static void s_restart_with(const ws_safety_cfg_t *cfg)
+{
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_init(&s_bus, &k_bus_cfg)));
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_setup(&s_safety, cfg)));
+    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->initialize(&s_safety, NULL, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->start(&s_safety)));
+}
+
+/** One second of samples at 2 Hz with the heater at @p duty, ending at @p temp. */
+static void s_run_second(ws_temp_centi_c_t temp, uint8_t duty)
+{
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        s_sim_us += UINT64_C(500000);
+        s_pub_window(duty > 0u, duty);
+        s_pub_sample(temp, WS_TEMP_VALID, 0u);
+        TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    }
+}
+
+static void test_output_held_until_first_valid_sample(void)
+{
+    s_ssr_on = true;
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_output_allowed(&s_safety));
+    TEST_ASSERT_FALSE(s_ssr_on);
+    s_pub_sample(2500, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+}
+
+/* A publisher that preempts the step stamps a time newer than the step's own clock reading. */
+static void test_newer_timestamps_are_fresh_not_ancient(void)
+{
+    s_sim_us = UINT64_C(10000000);
+    s_pub_sample(2500, WS_TEMP_VALID, 0u);
+    s_sim_us += UINT64_C(1000);
+    s_pub_window(true, 50u);
+    s_pub_sample(2500, WS_TEMP_VALID, 0u);
+    s_sim_us -= UINT64_C(1000);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+    TEST_ASSERT_TRUE(s_safety.heater_commanded_on);
+
+    /* A bogus far-future stamp must not postpone the F5 timeout. */
+    const ws_heater_window_msg_t future = { .output_commanded_on = 1u,
+                                            .duty_percent = 50u,
+                                            .update_time_ms = 1000000u };
+    const ws_msg_header_t hdr = { .type = WS_EVT_HEATER_WINDOW_UPDATED, .source = "test" };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &hdr, &future, (uint16_t)sizeof(future))));
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    s_sim_us += UINT64_C(5000000);
+    s_pub_sample(2500, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OUTPUT_TIMEOUT));
+}
+
+static void test_surge_through_overtemp_still_latches_runaway(void)
+{
+    s_pub_window(true, 100u);
+    s_pub_sample(24000, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    s_sim_us = UINT64_C(1000000);
+    s_pub_sample(28500, WS_TEMP_VALID, 0u);
+    s_ssr_on = true;
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(s_ssr_on);
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+    TEST_ASSERT_TRUE(ws_safety_monitor_requires_reset(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
+}
+
+/* The user offset may only make the trip earlier, never later. */
+static void test_overtemp_ignores_a_negative_calibration_offset(void)
+{
+    ws_temp_sample_msg_t msg = { .temp_centi_c = 27500,
+                                 .raw_temp_centi_c = 32500,
+                                 .validity = (uint8_t)WS_TEMP_VALID };
+    const ws_msg_header_t hdr = { .type = WS_EVT_TEMPERATURE_SAMPLED, .source = "test" };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &hdr, &msg, (uint16_t)sizeof(msg))));
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+
+    /* Calibrated 275 C must not clear it either. */
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_OVERTEMP, WS_ROLE_OPERATOR);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+}
+
+/* F15: the probe fell out and reads a perfectly valid room temperature. */
+static void test_f15_no_temperature_rise_at_high_duty(void)
+{
+    s_restart_with(&k_plausibility_cfg);
+    for (uint32_t s = 0u; s < 60u; ++s) {
+        s_run_second(2500, 100u);
+        TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+    }
+    s_ssr_on = true;
+    s_run_second(2500, 100u);
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_NO_TEMP_RISE));
+    TEST_ASSERT_TRUE(ws_safety_monitor_requires_reset(&s_safety, WS_FAULT_NO_TEMP_RISE));
+    TEST_ASSERT_FALSE(s_ssr_on);
+
+    s_send_fault_cmd(WS_CMD_CLEAR_FAULT, WS_FAULT_NONE, WS_ROLE_ADMIN);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_NO_TEMP_RISE));
+    s_send_fault_cmd(WS_CMD_RESET_FAULT, WS_FAULT_NO_TEMP_RISE, WS_ROLE_ADMIN);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+}
+
+static void test_f15_quiet_on_real_ramps_and_holds(void)
+{
+    s_restart_with(&k_plausibility_cfg);
+    ws_temp_centi_c_t temp = 2500;
+    for (uint32_t s = 0u; s < 180u; ++s) { /* slow 6 C/min ramp at full power */
+        temp += 10;
+        s_run_second(temp, 100u);
+    }
+    for (uint32_t s = 0u; s < 180u; ++s) { /* long flat soak at holding duty */
+        s_run_second(temp, 40u);
+    }
+    TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+}
+
+/* F16: a shorted SSR keeps heating after the controller switched it off. */
+static void test_f16_uncommanded_heat(void)
+{
+    s_restart_with(&k_plausibility_cfg);
+    s_run_second(10000, 50u);
+
+    /* Overshoot from residual element heat inside the grace period is normal. */
+    ws_temp_centi_c_t temp = 10000;
+    for (uint32_t s = 0u; s < 50u; ++s) {
+        temp += 100;
+        s_run_second(temp, 0u);
+    }
+    TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+    for (uint32_t s = 0u; s < 60u; ++s) { /* cooling, then a hand warming the probe by 10 C */
+        temp -= 50;
+        s_run_second(temp, 0u);
+    }
+    for (uint32_t s = 0u; s < 10u; ++s) {
+        temp += 100;
+        s_run_second(temp, 0u);
+    }
+    TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+
+    /* 2 C/s with the heater commanded OFF: trips long before the 280 C limit. */
+    for (uint32_t s = 0u; s < 40u; ++s) {
+        temp += 200;
+        s_run_second(temp, 0u);
+    }
+    TEST_ASSERT_TRUE(ws_safety_monitor_requires_reset(&s_safety, WS_FAULT_UNCOMMANDED_HEAT));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+}
+
+/* A small oven on a shorted SSR can climb slower than any short window would notice. */
+static void test_f16_catches_a_slow_steady_climb(void)
+{
+    s_restart_with(&k_plausibility_cfg);
+    ws_temp_centi_c_t temp = 2500;
+    uint32_t seconds = 0u;
+    while (seconds < 600u && ws_safety_monitor_active_mask(&s_safety) == 0u) {
+        temp += 35; /* 0.35 C/s */
+        s_run_second(temp, 0u);
+        seconds += 1u;
+    }
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_UNCOMMANDED_HEAT));
+    TEST_ASSERT_TRUE(temp < 10000); /* long before the 280 C limit */
+}
+
+/* The same burst must trip wherever it falls relative to the sampling of the window. */
+static void test_f16_burst_is_caught_at_any_phase(void)
+{
+    for (uint32_t phase = 0u; phase < 130u; phase += 7u) {
+        s_restart_with(&k_plausibility_cfg);
+        for (uint32_t s = 0u; s < 61u + phase; ++s) {
+            s_run_second(2500, 0u);
+        }
+        ws_temp_centi_c_t temp = 2500;
+        for (uint32_t s = 0u; s < 21u; ++s) {
+            TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+            temp += 150;
+            s_run_second(temp, 0u);
+            if (temp >= 5500) {
+                break;
+            }
+        }
+        TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_UNCOMMANDED_HEAT));
+    }
+}
+
+/* The 32-bit millisecond clock must not switch F16 off after weeks of idling. */
+static void test_f16_still_armed_after_a_month_idle(void)
+{
+    s_restart_with(&k_plausibility_cfg);
+    for (uint32_t s = 0u; s < 70u; ++s) {
+        s_run_second(2500, 0u);
+    }
+    for (uint32_t day = 0u; day < 30u; ++day) { /* visit every day so nothing counts as stale */
+        s_sim_us += UINT64_C(86400000000);
+        s_pub_sample(2500, WS_TEMP_VALID, 0u);
+        TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+        TEST_ASSERT_EQUAL_UINT16(0u, ws_safety_monitor_active_mask(&s_safety));
+    }
+    ws_temp_centi_c_t temp = 2500;
+    for (uint32_t s = 0u; s < 20u; ++s) {
+        temp += 200;
+        s_run_second(temp, 0u);
+    }
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_UNCOMMANDED_HEAT));
+}
+
+static void test_restart_holds_output_for_a_new_sample(void)
+{
+    s_pub_sample(2500, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+
+    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->stop(&s_safety)));
+    s_sim_us += UINT64_C(60000000);
+    TEST_ASSERT_TRUE(WS_OK(s_safety.vtable->start(&s_safety)));
+    s_ssr_on = true;
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_output_allowed(&s_safety));
+    TEST_ASSERT_FALSE(s_ssr_on);
+}
+
+static void test_plausibility_config_validation(void)
+{
+    ws_safety_monitor_t mon;
+    ws_safety_cfg_t bad = k_plausibility_cfg;
+    bad.no_rise_min_centi_c = 0;
+    TEST_ASSERT_TRUE(WS_FAILED(ws_safety_monitor_setup(&mon, &bad)));
+    bad = k_plausibility_cfg;
+    bad.no_rise_duty_percent = 101u;
+    TEST_ASSERT_TRUE(WS_FAILED(ws_safety_monitor_setup(&mon, &bad)));
+    bad = k_plausibility_cfg;
+    bad.idle_rise_max_centi_c = 0;
+    TEST_ASSERT_TRUE(WS_FAILED(ws_safety_monitor_setup(&mon, &bad)));
+    bad = k_plausibility_cfg;
+    bad.idle_rise_window_ms = WS_SAFETY_IDLE_ANCHORS - 1u;
+    TEST_ASSERT_TRUE(WS_FAILED(ws_safety_monitor_setup(&mon, &bad)));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -510,5 +773,17 @@ int main(void)
     RUN_TEST(test_f5_output_timeout_trips_on_control_stall);
     RUN_TEST(test_single_handler_fault_command_seam);
     RUN_TEST(test_staleness_clear_guards_and_uint32_wrap);
+    RUN_TEST(test_output_held_until_first_valid_sample);
+    RUN_TEST(test_newer_timestamps_are_fresh_not_ancient);
+    RUN_TEST(test_surge_through_overtemp_still_latches_runaway);
+    RUN_TEST(test_overtemp_ignores_a_negative_calibration_offset);
+    RUN_TEST(test_f15_no_temperature_rise_at_high_duty);
+    RUN_TEST(test_f15_quiet_on_real_ramps_and_holds);
+    RUN_TEST(test_f16_uncommanded_heat);
+    RUN_TEST(test_f16_catches_a_slow_steady_climb);
+    RUN_TEST(test_f16_burst_is_caught_at_any_phase);
+    RUN_TEST(test_f16_still_armed_after_a_month_idle);
+    RUN_TEST(test_restart_holds_output_for_a_new_sample);
+    RUN_TEST(test_plausibility_config_validation);
     return UNITY_END();
 }

@@ -19,7 +19,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$(dirname "$SCRIPT_DIR")"
 
 usage() {
-    echo "usage: scripts/flash.sh [target-debug|target-release|target-disco-debug|target-disco-release]   (default: target-debug)" >&2
+    echo "usage: scripts/flash.sh [target-debug|target-release|target-drill|target-disco-debug|target-disco-release]   (default: target-debug)" >&2
 }
 
 die() {
@@ -35,10 +35,10 @@ fi
 
 preset="${1:-target-debug}"
 case "$preset" in
-    target-debug|target-release|target-disco-debug|target-disco-release) ;;
+    target-debug|target-release|target-drill|target-disco-debug|target-disco-release) ;;
     -h|--help) usage; exit 0 ;;
     *)
-        echo "flash.sh: unknown target preset '$preset' (expected target-debug|target-release|target-disco-debug|target-disco-release)" >&2
+        echo "flash.sh: unknown target preset '$preset' (expected target-debug|target-release|target-drill|target-disco-debug|target-disco-release)" >&2
         usage
         exit 2 ;;
 esac

@@ -71,8 +71,11 @@ Starting at Phase 4 (`ui/` React 19 + TypeScript + Vite + Tailwind v4 + `uplot` 
 | F12 | free space below the settable low-space warning limit | warning raised **at every run start** while below the limit — re-fires even after being cleared, until space is resolved |
 | F13 | free space insufficient for the run (expected log size from profile duration + reserve) | `STORAGE_LOW` fault, **run refused** — never starts |
 | F14 | SD integrity check fails pre-run (corrupt / write-read-back fails) | `LOG_CHECK_FAILED` fault, **run refused** — the device never runs without proven logging |
+| F15 | high duty (≥ 80 %) for 60 s with < 3 °C rise (probe fell out, dead heater) | `NO_TEMP_RISE` → output off, requires explicit reset |
+| F16 | ≥ 30 °C rise within 2 min while commanded OFF, from 60 s after switch-off (SSR or `Q1` failed ON) | `UNCOMMANDED_HEAT` alarm, requires explicit reset; only `K1` can stop the heat |
+| F17 | firmware hang or CPU fault with the SSR ON | reset, SSR off within 1.9 s (hang) or immediately (fault); proven on target with `target-drill` |
 
-F1–F5 also require the **hardware backstop** named in `hardware/safety/`'s hazard analysis to be verified separately (that is the thermal cut-out / fuse work, not a software test).
+F1–F5, F15 and F16 also require the **hardware backstop** named in `hardware/safety/`'s hazard analysis to be verified separately (that is the thermal cut-out / fuse work, not a software test).
 
 ## 5. Time as a Test Dimension
 

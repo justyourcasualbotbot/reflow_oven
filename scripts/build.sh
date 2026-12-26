@@ -3,6 +3,7 @@
 #
 # Usage: scripts/build.sh [host-debug|host-release|target-debug|target-release|all]
 #   Default: host-debug
+#   target-drill (bench only, never with mains; not part of "all") proves the watchdog.
 #   For target presets: runs size-report and enforces Gate-1 budgets
 #   (flash = text + data <= 800 KiB, RAM = data + bss <= 240 KiB).
 
@@ -24,7 +25,7 @@ FLASH_BUDGET_BYTES=$((800 * 1024))
 RAM_BUDGET_BYTES=$((240 * 1024))
 
 usage() {
-    echo "usage: scripts/build.sh [host-debug|host-release|host-disco-debug|target-debug|target-release|target-disco-debug|target-disco-release|all]" >&2
+    echo "usage: scripts/build.sh [host-debug|host-release|host-disco-debug|target-debug|target-release|target-drill|target-disco-debug|target-disco-release|all]" >&2
 }
 
 if [ "$#" -gt 1 ]; then
@@ -35,7 +36,7 @@ fi
 
 req="${1:-host-debug}"
 case "$req" in
-    host-debug|host-release|host-disco-debug|target-debug|target-release|target-disco-debug|target-disco-release)
+    host-debug|host-release|host-disco-debug|target-debug|target-release|target-drill|target-disco-debug|target-disco-release)
         presets=("$req") ;;
     all)
         presets=(host-debug host-release host-disco-debug target-debug target-release target-disco-debug target-disco-release) ;;

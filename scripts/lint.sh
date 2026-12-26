@@ -61,8 +61,8 @@ run_tidy() {
     fi
 }
 
-mapfile -t nucleo_files < <(find app src boards/nucleo_f767zi tests -type f -name '*.c' | sort)
-mapfile -t disco_files < <(find boards/stm32f746g_disco src/drivers -type f -name '*.c' | sort)
+mapfile -t nucleo_files < <(find app src boards/common boards/nucleo_f767zi tests -type f -name '*.c' | sort)
+mapfile -t disco_files < <(find boards/common boards/stm32f746g_disco src/drivers -type f -name '*.c' | sort)
 
 run_tidy "build/host-debug" "${nucleo_files[@]}"
 run_tidy "build/host-disco-debug" "${disco_files[@]}"

@@ -80,6 +80,7 @@ typedef struct {
     uint8_t validity; /**< ws_temp_sample_validity_t */
     uint8_t fault_flags; /**< Raw MAX31855 D[2:0] flags (SCV | SCG | OC). */
     uint16_t reserved;
+    ws_temp_centi_c_t raw_temp_centi_c; /**< Same filtered reading without the user offset. */
 } ws_temp_sample_msg_t;
 
 typedef struct {
@@ -89,7 +90,7 @@ typedef struct {
 } ws_set_temp_cal_cmd_t;
 
 /* ---------------------------------------------------------------------------
- * Safety monitor fault codes, events, and commands (testing_spec.md F1-F5).
+ * Safety monitor fault codes, events, and commands (testing_spec.md F1-F5, F15, F16).
  * --------------------------------------------------------------------------- */
 
 typedef enum {
@@ -102,7 +103,12 @@ typedef enum {
     WS_FAULT_RUNAWAY_DETECTED = 6, /**< F3: slope > limit while heating (requires ResetFault) */
     WS_FAULT_OVERTEMP = 7, /**< F4: measured temp > max threshold */
     WS_FAULT_OUTPUT_TIMEOUT = 8, /**< F5: output commanded ON without window refresh */
+    WS_FAULT_NO_TEMP_RISE = 9, /**< F15: high duty but no temperature rise (requires ResetFault) */
+    WS_FAULT_UNCOMMANDED_HEAT = 10, /**< F16: heating while commanded OFF (requires ResetFault) */
 } ws_fault_code_t;
+
+/** @brief Highest valid ws_fault_code_t; keep in step with the enum. */
+#define WS_FAULT_LAST WS_FAULT_UNCOMMANDED_HEAT
 
 typedef struct {
     uint16_t fault_code; /**< ws_fault_code_t */
@@ -191,6 +197,10 @@ static inline const char *ws_fault_code_str(ws_fault_code_t code)
         return "OVERTEMP";
     case WS_FAULT_OUTPUT_TIMEOUT:
         return "OUTPUT_TIMEOUT";
+    case WS_FAULT_NO_TEMP_RISE:
+        return "NO_TEMP_RISE";
+    case WS_FAULT_UNCOMMANDED_HEAT:
+        return "UNCOMMANDED_HEAT";
     default:
         return "UNKNOWN";
     }

@@ -72,7 +72,7 @@ Bus-mediated pub/sub (base §4–§5): systems know data, never each other's beh
 |---|---|---|---|---|---|---|
 | `temp_sampling` | own task | 8 × 16 B | DropOldest | 4 | 100 ms | 20 ms |
 | `oven_control` | own task | 8 × 32 B | DropNewest + busy error | 3 | 1000 ms (PID/window) | 100 ms |
-| `safety_monitor` | own task | 8 × 32 B | DropOldest | 5 (highest app) | 500 ms | 50 ms |
+| `safety_monitor` | own task | 8 × 32 B | DropOldest | 5 (highest app) | 100 ms *(was 500 ms until 2026-12-26; needed for the ≤ 200 ms sensor-fault trip in `fail_safe_record.md`)* | 50 ms |
 | `host_link` | own task | 16 × 64 B | DropOldest | 1 | 100 ms (10 Hz telemetry) + RX poll | 100 ms |
 | `run_logger` | own task | 16 × 32 B | DropOldest | 1 | event + 1 Hz flush | 500 ms |
 | `profile_store` | worker task | 8 × 256 B | DropNewest + busy error | 1 | event-driven | 2 s (SD write) |
@@ -191,7 +191,7 @@ Lifecycle (every system): `INIT_FAILED`, `CONFIG_INVALID`, `BUS_OVERFLOW`, `TIME
 |---|---|
 | `temp_sampling` | `SENSOR_OPEN`, `SENSOR_SHORT`, `SENSOR_NOISE`, `SPI_COMM` |
 | `oven_control` | `PROFILE_INVALID`, `RUN_STATE_CONFLICT`, `OUTPUT_FAULT` |
-| `safety_monitor` | `RUNAWAY_DETECTED`, `OVERTEMP`, `SENSOR_STALE`, `OUTPUT_TIMEOUT` |
+| `safety_monitor` | `RUNAWAY_DETECTED`, `OVERTEMP`, `SENSOR_STALE`, `OUTPUT_TIMEOUT`, `NO_TEMP_RISE`, `UNCOMMANDED_HEAT` |
 | `profile_store` | `PROFILE_CORRUPT`, `STORAGE_FULL`, `WRITE_FAILED` |
 | `run_logger` | `LOG_WRITE_FAILED`, `LOG_CHECK_FAILED`, `INDEX_CORRUPT` |
 | `access_control` | `AUTH_FAILED`, `PERMISSION_DENIED`, `ACCOUNT_EXISTS`, `ACCOUNT_MISSING` |

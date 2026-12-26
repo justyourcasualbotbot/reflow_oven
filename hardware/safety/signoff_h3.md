@@ -56,8 +56,8 @@
 
 | # | Step | Expected Outcome | Observed Value | Pass |
 |---|---|---|---|---|
-| M1 | Confirm mains plug `J1` unobstructed within arm's reach, fire extinguisher / heat-safe surface ready, `PI2` LOW (heater OFF) | Workspace safe; `D1` & SSR LED OFF | `[ ] Confirmed` | `[ ]` |
-| M2 | Plug in `J1` (controller idle — **heater commanded OFF**) | `PS1` green DC OK LED ON; `+12V = 12.0 ± 0.3 V`; `+5V = 5.03 ± 0.15 V`; DISCO boots (`reflow_oven: hello world`); **oven elements remain completely COLD** (zero heat, `U1` green LED OFF) | `+12V=___ V, +5V=___ V, Heater=COLD` | `[ ]` |
+| M1 | Confirm mains plug `J1` unobstructed within arm's reach, fire extinguisher / heat-safe surface ready, SSR pin LOW (`PF12` on NUCLEO-F767ZI, `PI2` on DISCO), **no debugger or OpenOCD session attached**, `target-drill` build NOT flashed | Workspace safe; `D1` & SSR LED OFF | `[ ] Confirmed` | `[ ]` |
+| M2 | Plug in `J1` (controller idle — **heater commanded OFF**) | `PS1` green DC OK LED ON; `+12V = 12.0 ± 0.3 V`; `+5V = 5.03 ± 0.15 V`; controller board boots (`reflow_oven: hello world`); **oven elements remain completely COLD** (zero heat, `U1` green LED OFF) | `+12V=___ V, +5V=___ V, Heater=COLD` | `[ ]` |
 | M3 | Dummy-load / brief pulse check (optional before full element run, or brief 5 s controlled SSR pulse) | Heater warms only while `D1` & `U1` LED are ON; immediately de-energizes when drive removed; no arcing, odor, or breaker/RCD trip | `[ ] Observed` | `[ ]` |
 | M4 | Unplug `J1` immediately after check | All rails decay cleanly to 0 V; SSR OFF | `[ ] Confirmed` | `[ ]` |
 

@@ -249,3 +249,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/project_plan.md
 - commit: main (spec-sync + CTest timeout alignment commits)
 - notes: synced `docs/base_tech_spec.md`, `docs/embedded_c_tech_spec.md`, `docs/embedded_system_spec.md`, staged `docs/web_ui_tech_spec.md`, and aligned `docs/testing_spec.md` (incl. Phase 6 Storage/Logs/GUI Gate-4 checklist renumbering) + `docs/project_plan.md` (removed pre-commit notice banner; aligned Phase 4 C++23 lib discovery to live `ws-base-libs` org scan); relaxed `docs/agent_workflow.md` §1 per lead decision to allow small inline edits/review fixes; added explicit finite CTest `TIMEOUT` properties in `CMakeLists.txt` and `CMakePresets.json` per `embedded_c_tech_spec.md` §3.2. Also noted prior commit SHAs for `P3.S1.T1` (`b8985b3`, `0a070df`), `phase-2` (`3f84e2a`), and unlogged fixes (`5b4799e`, `3ef14e2`, `efbf00d`). Ready for `P3.S2.T1`.
+
+## P3.S1.T2 — heater safety interlock (from the 2026-12-26 full-repo audit)
+- date: 2026-12-26
+- outcome: done-with-notes (all host gates pass; on-target `target-drill`, normal-boot check, and lead re-review of the amended H3 safety records are pending, so the branch is not merged)
+- tests: 8/8 Unity suites on host-debug, host-release and host-disco-debug; clang-tidy 0 findings; all target presets incl. `target-drill` build; removal check: each fix was taken out in turn and a test failed every time; ws-hal 8/8 and ws-bus 2/2 ctest, ws-bus clean under thread, address and UB sanitizers
+- handoff: docs/test_guide.md (S3-HW-1, S3-HW-2)
+- commit: see branch P3.S1.T2-heater-safety-interlock
+- notes: `ws_board` is now the only owner of the SSR pin; `force_off` latches until `safety_monitor` releases it; duty must be refreshed every 3 s; IWDG (1 s nominal) and CPU fault handlers added; F15/F16 limits are provisional until tuned on the dummy load; the watchdog does NOT cover a debugger halt. deps.json pins unreleased library commits until their PRs merge and are tagged. `Dependencies.cmake` now prefers per-version checkouts in `$WS_ROOT/ws-cache/libs/`. `test.sh` no longer claims base-library suites that did not run.

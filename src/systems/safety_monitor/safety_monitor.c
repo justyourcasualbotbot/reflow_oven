@@ -4,8 +4,8 @@
  *
  * Physically HAL-free. Subscribes to TemperatureSampled and HeaterWindowUpdated,
  * registers single-handler ClearFault / ResetFault commands on its 8 x 32 B
- * DropOldest inbound queue, enforces F1-F5, and forces heater output OFF via
- * its injected actuator callback.
+ * DropOldest inbound queue, enforces F1-F5, F15 and F16, and forces heater
+ * output OFF via its injected actuator callback.
  */
 #include <limits.h>
 #include <stddef.h>
@@ -26,9 +26,19 @@ static ws_time_ms_t s_now_ms(const ws_safety_monitor_t *sys)
     return (ws_time_ms_t)(sys->cfg.now_us() / UINT64_C(1000));
 }
 
+/**
+ * Milliseconds from @p then to @p now. Publishers may stamp a message after this step read the
+ * clock, so a slightly newer time counts as "just now" instead of wrapping to 49 days.
+ */
+static uint32_t s_elapsed_ms(ws_time_ms_t now, ws_time_ms_t then)
+{
+    const uint32_t delta = (uint32_t)(now - then);
+    return (delta > (uint32_t)INT32_MAX) ? 0u : delta;
+}
+
 static uint16_t s_fault_bit(ws_fault_code_t code)
 {
-    if (code == WS_FAULT_NONE || (unsigned)code > (unsigned)WS_FAULT_OUTPUT_TIMEOUT) {
+    if (code == WS_FAULT_NONE || (unsigned)code > (unsigned)WS_FAULT_LAST) {
         return 0u;
     }
     return (uint16_t)(1u << (unsigned)code);
@@ -40,6 +50,32 @@ static void s_force_off(ws_safety_monitor_t *sys)
         sys->cfg.force_output_off(sys->cfg.force_output_off_ctx);
         sys->force_off_count += 1u;
     }
+    sys->output_held = true;
+}
+
+static void s_release_output(ws_safety_monitor_t *sys)
+{
+    if (sys->cfg.release_output != NULL) {
+        sys->cfg.release_output(sys->cfg.release_output_ctx);
+    }
+    sys->output_held = false;
+}
+
+static void s_restart_idle_check(ws_safety_monitor_t *sys, ws_time_ms_t now_ms)
+{
+    sys->heater_off_since_ms = now_ms;
+    sys->idle_grace_over = false;
+    sys->idle_anchor_count = 0u;
+}
+
+static void s_set_heater_off(ws_safety_monitor_t *sys, ws_time_ms_t now_ms)
+{
+    if (sys->heater_commanded_on) {
+        s_restart_idle_check(sys, now_ms);
+    }
+    sys->heater_commanded_on = false;
+    sys->heater_duty_percent = 0u;
+    sys->slope_base_valid = false;
 }
 
 static void s_update_health(ws_safety_monitor_t *sys, ws_health_t state, const char *detail,
@@ -75,8 +111,7 @@ static void s_raise_fault(ws_safety_monitor_t *sys, ws_fault_code_t code, bool r
     }
 
     /* Always enforce hardware-safe output OFF and clear heating state on every trip. */
-    sys->heater_commanded_on = false;
-    sys->slope_base_valid = false;
+    s_set_heater_off(sys, now_ms);
     s_force_off(sys);
 
     if ((sys->active_fault_mask & bit) != 0u) {
@@ -129,22 +164,24 @@ static bool s_can_clear_fault(const ws_safety_monitor_t *sys, ws_fault_code_t co
     case WS_FAULT_SPI_COMM:
         /* F1: Clear only after a fresh valid sample has arrived. */
         return sys->sensor_currently_valid &&
-               ((uint32_t)(now_ms - sys->last_valid_sample_ms) < sys->cfg.sensor_stale_timeout_ms);
+               (s_elapsed_ms(now_ms, sys->last_valid_sample_ms) < sys->cfg.sensor_stale_timeout_ms);
 
     case WS_FAULT_SENSOR_STALE:
         /* F2: Clear only after a fresh non-stale valid sample has arrived. */
         return sys->sensor_currently_valid &&
-               ((uint32_t)(now_ms - sys->last_valid_sample_ms) < sys->cfg.sensor_stale_timeout_ms);
+               (s_elapsed_ms(now_ms, sys->last_valid_sample_ms) < sys->cfg.sensor_stale_timeout_ms);
 
     case WS_FAULT_OVERTEMP:
         /* F4: Clear only after a FRESH valid sample confirms temp <= max threshold. */
         return sys->sensor_currently_valid && sys->has_valid_temp &&
-               ((uint32_t)(now_ms - sys->last_valid_sample_ms) <
+               (s_elapsed_ms(now_ms, sys->last_valid_sample_ms) <
                 sys->cfg.sensor_stale_timeout_ms) &&
                (sys->last_valid_temp_centi_c <= sys->cfg.max_temp_centi_c);
 
     case WS_FAULT_RUNAWAY_DETECTED:
-        /* F3: Clearable only via ResetFault (checked above) once heater is OFF. */
+    case WS_FAULT_NO_TEMP_RISE:
+    case WS_FAULT_UNCOMMANDED_HEAT:
+        /* F3, F15, F16: Clearable only via ResetFault (checked above) once heater is OFF. */
         return is_reset && !sys->heater_commanded_on;
 
     case WS_FAULT_OUTPUT_TIMEOUT:
@@ -162,8 +199,8 @@ static void s_handle_clear_or_reset(ws_safety_monitor_t *sys, const ws_msg_heade
 {
     const ws_fault_code_t target = (ws_fault_code_t)cmd->fault_code;
 
-    for (unsigned code_u = (unsigned)WS_FAULT_SENSOR_OPEN;
-         code_u <= (unsigned)WS_FAULT_OUTPUT_TIMEOUT; ++code_u) {
+    for (unsigned code_u = (unsigned)WS_FAULT_SENSOR_OPEN; code_u <= (unsigned)WS_FAULT_LAST;
+         ++code_u) {
         const ws_fault_code_t code = (ws_fault_code_t)code_u;
         if (target != WS_FAULT_NONE && target != code) {
             continue;
@@ -201,12 +238,110 @@ static void s_handle_clear_or_reset(ws_safety_monitor_t *sys, const ws_msg_heade
     }
 }
 
+/** F3: temperature climbs faster than the limit while the heater is commanded ON. */
+static void s_check_runaway(ws_safety_monitor_t *sys, ws_temp_centi_c_t temp,
+                            ws_time_ms_t sample_ms, ws_time_ms_t now_ms)
+{
+    if (!sys->heater_commanded_on) {
+        return;
+    }
+    if (sys->slope_base_valid) {
+        const uint32_t dt_ms = s_elapsed_ms(sample_ms, sys->slope_base_ms);
+        if (dt_ms == 0u || dt_ms < sys->cfg.runaway_window_ms) {
+            return;
+        }
+        const int64_t delta = (int64_t)temp - (int64_t)sys->slope_base_temp_centi_c;
+        const int64_t slope_per_min = (delta * INT64_C(60000)) / (int64_t)dt_ms;
+        if (slope_per_min > (int64_t)sys->cfg.max_runaway_slope_centi_c_per_min) {
+            const int32_t clamped =
+                (slope_per_min > (int64_t)INT32_MAX) ? INT32_MAX : (int32_t)slope_per_min;
+            s_raise_fault(sys, WS_FAULT_RUNAWAY_DETECTED, true, clamped, now_ms);
+            return;
+        }
+    }
+    sys->slope_base_temp_centi_c = temp;
+    sys->slope_base_ms = sample_ms;
+    sys->slope_base_valid = true;
+}
+
+/**
+ * F15: high duty must raise the temperature. Catches a probe that fell out, which still reads a
+ * valid room temperature while the control loop pushes full power.
+ */
+static void s_check_no_rise(ws_safety_monitor_t *sys, ws_temp_centi_c_t temp,
+                            ws_time_ms_t sample_ms, ws_time_ms_t now_ms)
+{
+    if (sys->cfg.no_rise_window_ms == 0u || !sys->heater_commanded_on ||
+        sys->heater_duty_percent < sys->cfg.no_rise_duty_percent) {
+        sys->rise_base_valid = false;
+        return;
+    }
+    if (sys->rise_base_valid) {
+        const int64_t rise = (int64_t)temp - (int64_t)sys->rise_base_centi_c;
+        if (rise < (int64_t)sys->cfg.no_rise_min_centi_c) {
+            if (s_elapsed_ms(sample_ms, sys->rise_base_ms) >= sys->cfg.no_rise_window_ms) {
+                s_raise_fault(sys, WS_FAULT_NO_TEMP_RISE, true, (int32_t)rise, now_ms);
+            }
+            return; /* keep the base: the rise is still owed */
+        }
+    }
+    sys->rise_base_centi_c = temp;
+    sys->rise_base_ms = sample_ms;
+    sys->rise_base_valid = true;
+}
+
+/**
+ * F16: the temperature must not climb while the heater is commanded OFF. Catches an SSR or driver
+ * transistor that failed ON. The reading is compared with the coolest one in a sliding window, so
+ * a slow climb adds up and no rise can hide across a window boundary.
+ */
+static void s_check_uncommanded_heat(ws_safety_monitor_t *sys, ws_temp_centi_c_t temp,
+                                     ws_time_ms_t sample_ms, ws_time_ms_t now_ms)
+{
+    if (sys->cfg.idle_rise_window_ms == 0u || sys->heater_commanded_on) {
+        sys->idle_anchor_count = 0u;
+        return;
+    }
+    if (!sys->idle_grace_over) {
+        if (s_elapsed_ms(now_ms, sys->heater_off_since_ms) < sys->cfg.idle_rise_grace_ms) {
+            return;
+        }
+        sys->idle_grace_over = true;
+    }
+
+    const uint32_t spacing_ms = sys->cfg.idle_rise_window_ms / WS_SAFETY_IDLE_ANCHORS;
+    if (sys->idle_anchor_count == 0u || (uint32_t)(sample_ms - sys->idle_anchor_ms) >= spacing_ms) {
+        sys->idle_anchor_centi_c[sys->idle_anchor_next] = temp;
+        sys->idle_anchor_next = (uint8_t)((sys->idle_anchor_next + 1u) % WS_SAFETY_IDLE_ANCHORS);
+        if (sys->idle_anchor_count < WS_SAFETY_IDLE_ANCHORS) {
+            sys->idle_anchor_count += 1u;
+        }
+        sys->idle_anchor_ms = sample_ms;
+    }
+
+    ws_temp_centi_c_t coolest = temp;
+    for (uint8_t i = 1u; i <= sys->idle_anchor_count; ++i) {
+        const uint8_t slot = (uint8_t)((sys->idle_anchor_next + WS_SAFETY_IDLE_ANCHORS - i) %
+                                       WS_SAFETY_IDLE_ANCHORS);
+        if (sys->idle_anchor_centi_c[slot] < coolest) {
+            coolest = sys->idle_anchor_centi_c[slot];
+        }
+    }
+    const int64_t rise = (int64_t)temp - (int64_t)coolest;
+    if (rise >= (int64_t)sys->cfg.idle_rise_max_centi_c) {
+        s_raise_fault(sys, WS_FAULT_UNCOMMANDED_HEAT, true, (int32_t)rise, now_ms);
+        sys->idle_anchor_count = 0u; /* after a reset, measure from here */
+    }
+}
+
 static void s_handle_temp_sample(ws_safety_monitor_t *sys, const ws_temp_sample_msg_t *msg,
                                  ws_time_ms_t now_ms)
 {
     if (msg->validity != (uint8_t)WS_TEMP_VALID) {
         sys->sensor_currently_valid = false;
         sys->slope_base_valid = false;
+        sys->rise_base_valid = false;
+        sys->idle_anchor_count = 0u;
         switch ((ws_temp_sample_validity_t)msg->validity) {
         case WS_TEMP_FAULT_OPEN:
             s_raise_fault(sys, WS_FAULT_SENSOR_OPEN, false, (int32_t)msg->fault_flags, now_ms);
@@ -225,50 +360,34 @@ static void s_handle_temp_sample(ws_safety_monitor_t *sys, const ws_temp_sample_
         return;
     }
 
+    /* A user offset must never move a trip point, so limits use the hotter reading and rates use
+     * the uncalibrated one (which also ignores the step when the offset is edited). */
+    const ws_temp_centi_c_t raw = msg->raw_temp_centi_c;
+    const ws_temp_centi_c_t hottest = (msg->temp_centi_c > raw) ? msg->temp_centi_c : raw;
+
     /* Reject stale queued samples so they cannot mask staleness or overwrite cool/slope state. */
-    const uint32_t sample_age_ms = (uint32_t)(now_ms - msg->sample_time_ms);
+    const uint32_t sample_age_ms = s_elapsed_ms(now_ms, msg->sample_time_ms);
     if (sample_age_ms >= sys->cfg.sensor_stale_timeout_ms) {
         /* Defensive fail-safe: even a delayed overtemp sample trips F4 immediately. */
-        if (msg->temp_centi_c > sys->cfg.max_temp_centi_c) {
-            s_raise_fault(sys, WS_FAULT_OVERTEMP, false, msg->temp_centi_c, now_ms);
+        if (hottest > sys->cfg.max_temp_centi_c) {
+            s_raise_fault(sys, WS_FAULT_OVERTEMP, false, hottest, now_ms);
         }
         return;
     }
 
-    sys->last_valid_sample_ms = msg->sample_time_ms;
+    const ws_time_ms_t sample_ms = (ws_time_ms_t)(now_ms - sample_age_ms);
+    sys->last_valid_sample_ms = sample_ms;
     sys->sensor_currently_valid = true;
     sys->has_valid_temp = true;
-    sys->last_valid_temp_centi_c = msg->temp_centi_c;
+    sys->last_valid_temp_centi_c = hottest;
 
-    /* F4: Overtemp check. */
-    if (msg->temp_centi_c > sys->cfg.max_temp_centi_c) {
-        s_raise_fault(sys, WS_FAULT_OVERTEMP, false, msg->temp_centi_c, now_ms);
-        return;
+    /* F3 runs before F4: a surge through both limits must also latch the reset-only fault. */
+    s_check_runaway(sys, raw, sample_ms, now_ms);
+    if (hottest > sys->cfg.max_temp_centi_c) {
+        s_raise_fault(sys, WS_FAULT_OVERTEMP, false, hottest, now_ms);
     }
-
-    /* F3: Runaway slope check while heater is commanded ON. */
-    if (sys->heater_commanded_on) {
-        if (!sys->slope_base_valid) {
-            sys->slope_base_temp_centi_c = msg->temp_centi_c;
-            sys->slope_base_ms = msg->sample_time_ms;
-            sys->slope_base_valid = true;
-        } else {
-            const uint32_t dt_ms = (uint32_t)(msg->sample_time_ms - sys->slope_base_ms);
-            if (dt_ms >= sys->cfg.runaway_window_ms) {
-                const int64_t delta =
-                    (int64_t)msg->temp_centi_c - (int64_t)sys->slope_base_temp_centi_c;
-                const int64_t slope_per_min = (delta * INT64_C(60000)) / (int64_t)dt_ms;
-                if (slope_per_min > (int64_t)sys->cfg.max_runaway_slope_centi_c_per_min) {
-                    const int32_t clamped =
-                        (slope_per_min > (int64_t)INT32_MAX) ? INT32_MAX : (int32_t)slope_per_min;
-                    s_raise_fault(sys, WS_FAULT_RUNAWAY_DETECTED, true, clamped, now_ms);
-                    return;
-                }
-                sys->slope_base_temp_centi_c = msg->temp_centi_c;
-                sys->slope_base_ms = msg->sample_time_ms;
-            }
-        }
-    }
+    s_check_no_rise(sys, raw, sample_ms, now_ms);
+    s_check_uncommanded_heat(sys, raw, sample_ms, now_ms);
 }
 
 static void s_handle_heater_window(ws_safety_monitor_t *sys, const ws_heater_window_msg_t *msg,
@@ -277,12 +396,11 @@ static void s_handle_heater_window(ws_safety_monitor_t *sys, const ws_heater_win
     if (msg->output_commanded_on != 0u) {
         if (sys->active_fault_mask != 0u) {
             /* Never allow heating while any safety fault is active. */
-            sys->heater_commanded_on = false;
-            sys->slope_base_valid = false;
+            s_set_heater_off(sys, now_ms);
             s_force_off(sys);
             return;
         }
-        const uint32_t update_age_ms = (uint32_t)(now_ms - msg->update_time_ms);
+        const uint32_t update_age_ms = s_elapsed_ms(now_ms, msg->update_time_ms);
         if (update_age_ms >= sys->cfg.output_timeout_ms) {
             /* F5: A delayed HeaterWindowUpdated already past output_timeout_ms trips immediately.
              */
@@ -294,11 +412,12 @@ static void s_handle_heater_window(ws_safety_monitor_t *sys, const ws_heater_win
         if (!sys->heater_commanded_on) {
             sys->heater_commanded_on = true;
             sys->slope_base_valid = false;
+            sys->rise_base_valid = false;
         }
-        sys->last_window_update_ms = msg->update_time_ms;
+        sys->heater_duty_percent = msg->duty_percent;
+        sys->last_window_update_ms = (ws_time_ms_t)(now_ms - update_age_ms);
     } else {
-        sys->heater_commanded_on = false;
-        sys->slope_base_valid = false;
+        s_set_heater_off(sys, now_ms);
     }
 }
 
@@ -306,16 +425,30 @@ static void s_handle_heater_window(ws_safety_monitor_t *sys, const ws_heater_win
  * ws_isystem_t vtable implementation.
  * --------------------------------------------------------------------------- */
 
+static bool s_cfg_valid(const ws_safety_cfg_t *cfg)
+{
+    if (cfg == NULL || cfg->bus == NULL || cfg->now_us == NULL || cfg->force_output_off == NULL ||
+        cfg->max_temp_centi_c <= 0 || cfg->max_runaway_slope_centi_c_per_min <= 0 ||
+        cfg->runaway_window_ms == 0u || cfg->sensor_stale_timeout_ms == 0u ||
+        cfg->output_timeout_ms == 0u) {
+        return false;
+    }
+    if (cfg->no_rise_window_ms != 0u &&
+        (cfg->no_rise_min_centi_c <= 0 || cfg->no_rise_duty_percent == 0u ||
+         cfg->no_rise_duty_percent > 100u)) {
+        return false;
+    }
+    return (cfg->idle_rise_window_ms == 0u) ||
+           (cfg->idle_rise_window_ms >= WS_SAFETY_IDLE_ANCHORS && cfg->idle_rise_max_centi_c > 0);
+}
+
 static ws_system_error_t s_sys_initialize(void *self, const char *config_path,
                                           const char *user_overrides)
 {
     (void)config_path;
     (void)user_overrides;
     ws_safety_monitor_t *sys = (ws_safety_monitor_t *)self;
-    if (sys == NULL || sys->cfg.bus == NULL || sys->cfg.now_us == NULL ||
-        sys->cfg.force_output_off == NULL || sys->cfg.max_temp_centi_c <= 0 ||
-        sys->cfg.max_runaway_slope_centi_c_per_min <= 0 || sys->cfg.runaway_window_ms == 0u ||
-        sys->cfg.sensor_stale_timeout_ms == 0u || sys->cfg.output_timeout_ms == 0u) {
+    if (sys == NULL || !s_cfg_valid(&sys->cfg)) {
         return WS_ERR(ws_system_error_t, WS_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
                       "safety_monitor config invalid", "safety_monitor.initialize");
     }
@@ -365,6 +498,10 @@ static ws_system_error_t s_sys_initialize(void *self, const char *config_path,
     sys->heater_commanded_on = false;
     sys->last_window_update_ms = 0u;
     sys->slope_base_valid = false;
+    sys->heater_duty_percent = 0u;
+    sys->rise_base_valid = false;
+    sys->idle_anchor_next = 0u;
+    s_restart_idle_check(sys, 0u);
     sys->initialized = true;
     sys->running = false;
     sys->health = (ws_health_status_t){
@@ -394,6 +531,12 @@ static ws_system_error_t s_sys_start(void *self)
     sys->last_window_update_ms = now_ms;
     sys->heater_commanded_on = false;
     sys->slope_base_valid = false;
+    sys->heater_duty_percent = 0u;
+    sys->rise_base_valid = false;
+    s_restart_idle_check(sys, now_ms);
+    /* Readings from before a stop say nothing about now: hold the output for a new one. */
+    sys->sensor_currently_valid = false;
+    sys->has_valid_temp = false;
     sys->running = true;
     s_update_health(sys, (sys->active_fault_mask == 0u) ? WS_HEALTH_HEALTHY : WS_HEALTH_DEGRADED,
                     (sys->active_fault_mask == 0u) ? "all safety checks clear" : "fault active",
@@ -409,8 +552,7 @@ static ws_system_error_t s_sys_stop(void *self)
                       "safety_monitor not running", "safety_monitor.stop");
     }
     sys->running = false;
-    sys->heater_commanded_on = false;
-    sys->slope_base_valid = false;
+    s_set_heater_off(sys, s_now_ms(sys));
     s_force_off(sys);
     s_update_health(sys, WS_HEALTH_STOPPED, "stopped", s_now_ms(sys));
     return WS_ERR_OK(ws_system_error_t);
@@ -458,10 +600,7 @@ const ws_isystem_t *ws_safety_monitor_vtable(void)
 
 ws_safety_error_t ws_safety_monitor_setup(ws_safety_monitor_t *sys, const ws_safety_cfg_t *cfg)
 {
-    if (sys == NULL || cfg == NULL || cfg->bus == NULL || cfg->now_us == NULL ||
-        cfg->force_output_off == NULL || cfg->max_temp_centi_c <= 0 ||
-        cfg->max_runaway_slope_centi_c_per_min <= 0 || cfg->runaway_window_ms == 0u ||
-        cfg->sensor_stale_timeout_ms == 0u || cfg->output_timeout_ms == 0u) {
+    if (sys == NULL || !s_cfg_valid(cfg)) {
         return WS_ERR(ws_safety_error_t, WS_SAFETY_BAD_CONFIG, WS_SEVERITY_RECOVERABLE,
                       "invalid safety_monitor setup config", "safety_monitor.setup");
     }
@@ -525,7 +664,7 @@ ws_safety_error_t ws_safety_monitor_step(ws_safety_monitor_t *sys)
     }
 
     /* F2: Sensor staleness watchdog. */
-    const uint32_t stale_elapsed = (uint32_t)(now_ms - sys->last_valid_sample_ms);
+    const uint32_t stale_elapsed = s_elapsed_ms(now_ms, sys->last_valid_sample_ms);
     if (stale_elapsed >= sys->cfg.sensor_stale_timeout_ms) {
         sys->sensor_currently_valid = false;
         sys->slope_base_valid = false;
@@ -534,17 +673,18 @@ ws_safety_error_t ws_safety_monitor_step(ws_safety_monitor_t *sys)
 
     /* F5: Control-loop output timeout watchdog. */
     if (sys->heater_commanded_on) {
-        const uint32_t out_elapsed = (uint32_t)(now_ms - sys->last_window_update_ms);
+        const uint32_t out_elapsed = s_elapsed_ms(now_ms, sys->last_window_update_ms);
         if (out_elapsed >= sys->cfg.output_timeout_ms) {
-            sys->heater_commanded_on = false;
-            sys->slope_base_valid = false;
             s_raise_fault(sys, WS_FAULT_OUTPUT_TIMEOUT, false, (int32_t)out_elapsed, now_ms);
         }
     }
 
-    /* Defense-in-depth: continuously enforce output OFF while any fault is active. */
-    if (sys->active_fault_mask != 0u) {
+    /* Continuously hold the output OFF unless it is allowed, and release it only from here: the
+     * same context as every trip, so a release can never overtake one. */
+    if (!ws_safety_monitor_is_output_allowed(sys)) {
         s_force_off(sys);
+    } else if (sys->output_held) {
+        s_release_output(sys);
     }
 
     return WS_ERR_OK(ws_safety_error_t);
@@ -552,7 +692,8 @@ ws_safety_error_t ws_safety_monitor_step(ws_safety_monitor_t *sys)
 
 bool ws_safety_monitor_is_output_allowed(const ws_safety_monitor_t *sys)
 {
-    return (sys != NULL) && sys->initialized && sys->running && (sys->active_fault_mask == 0u);
+    return (sys != NULL) && sys->initialized && sys->running && (sys->active_fault_mask == 0u) &&
+           sys->sensor_currently_valid && sys->has_valid_temp;
 }
 
 bool ws_safety_monitor_is_fault_active(const ws_safety_monitor_t *sys, ws_fault_code_t code)

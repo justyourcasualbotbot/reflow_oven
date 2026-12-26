@@ -294,7 +294,14 @@ ws_temp_sampling_error_t ws_temp_sampling_step(ws_temp_sampling_t *sys, bool *ou
         }
 
         if (is_spike) {
-            sys->consecutive_spikes += 1u;
+            /* Only readings that agree with each other can be a real new plateau. Scattered
+             * values are interference, however many arrive in a row. */
+            const int64_t drift = (int64_t)calibrated - (int64_t)sys->spike_candidate_centi_c;
+            const int64_t abs_drift = (drift < 0) ? -drift : drift;
+            const bool agrees =
+                (sys->consecutive_spikes > 0u) && (abs_drift <= (int64_t)sys->cfg.max_step_centi_c);
+            sys->consecutive_spikes = agrees ? (uint8_t)(sys->consecutive_spikes + 1u) : 1u;
+            sys->spike_candidate_centi_c = calibrated;
             if (sys->consecutive_spikes >= WS_TEMP_SPIKE_REBASE_COUNT) {
                 /* Sustained plateau shift rather than transient EMI: re-anchor cleanly. */
                 s_reset_filter(sys);
@@ -314,6 +321,8 @@ ws_temp_sampling_error_t ws_temp_sampling_step(ws_temp_sampling_t *sys, bool *ou
             sys->consecutive_spikes = 0u;
             s_update_health(sys, WS_HEALTH_HEALTHY, "sampling active", now_ms);
         }
+        /* Lets safety_monitor judge the reading without trusting the user offset. */
+        msg.raw_temp_centi_c = msg.temp_centi_c - sys->cfg.cal_offset_centi_c;
     } else {
         switch (rerr.code) {
         case WS_MAX31855_SENSOR_OPEN:

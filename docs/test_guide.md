@@ -8,7 +8,7 @@
 
 | Command | Purpose |
 |---|---|
-| `scripts/test.sh` | Automated host tier: Unity suites (`host-debug`, `host-release`) + standalone base-lib tests. |
+| `scripts/test.sh` | Automated host tier: Unity suites (`host-debug`, `host-release`, `host-disco-debug`). |
 | `scripts/test.sh --sim` | **Interactive host simulator (`reflow_sim`)** — live REPL over the real Phase 0 stack + fake STM32F746 HAL. |
 | `scripts/test.sh --sim-demo` | **Guided host simulation walkthrough** — prints all 7 observable scenarios end-to-end. |
 | `scripts/test.sh --on-target` | Probes ST-Link via OpenOCD and flashes `target-debug` when a board is attached. |
@@ -133,3 +133,28 @@ Full step-by-step measurement table lives in `hardware/notes/bringup_sensing.md`
 ### P2-BENCH-2: Open-Thermocouple Fault Trip & SSR Hold-Off (`P2.S3.T2` & Gate-4 Row #1)
 - **How to break it:** While monitoring `scripts/monitor.sh` (with multimeter on `PI2` / `CN7.1`), disconnect one K-type lead from the MAX31855 screw terminal.
 - **What to expect:** Internally `safety_monitor` trips and holds `PI2` LOW within 100 ms; within 1 s (1 Hz VCP cadence), `state=OPEN` and `faults=0x0002` (`SENSOR_OPEN`, or **`0x0022`** once open `>= 1 s` as F2 `SENSOR_STALE` `0x0020` also latches) appear on VCP, `ssr=OFF`, and `PI2` measures `0.0 V`. Reconnecting the thermocouple restores `state=VALID` while the fault bitmask remains latched until cleared/reset.
+
+---
+
+## Phase 3 — Heater Safety Interlock (`P3.S1.T2`)
+
+### S3-HW-1: Watchdog & CPU Fault Drill (SELV bench only)
+
+**Never run this with mains connected.** It turns the SSR output ON on purpose, then breaks the firmware.
+
+- **Setup:** breadboard Stages 1–4 on `NUCLEO-F767ZI`, SSR AC terminals `1`/`2` bare, `D1` visible.
+- **How to run:**
+  1. `scripts/build.sh target-drill`, then `scripts/flash.sh target-drill`.
+  2. Start `scripts/monitor.sh`, then press the black RESET button.
+- **What to expect** (about 12 seconds, no input needed):
+  1. `drill 1/2: SSR ON, firmware hang in 3 s`: `D1` lights. After 3 s the firmware hangs, and `D1` goes OFF within 2 s.
+  2. `last reset: WATCHDOG (firmware hung)`, then `drill 2/2: SSR ON, CPU fault in 3 s`: `D1` lights again, then goes OFF as soon as the fault hits.
+  3. `last reset: software reset (CPU fault or debugger)`, then `DRILL COMPLETE`. Normal sensing starts.
+- **Fails if:** `D1` stays lit for more than 2 s after a hang, or the log stops without a new `last reset` line. Unplug and report it.
+- **Afterwards:** flash `target-debug` again so the drill build is never left on the board.
+
+### S3-HW-2: Normal Boot & Sensing Regression
+
+- **How to run:** flash `target-debug`, open the monitor, press RESET.
+- **What to expect:** `last reset: reset pin`, then the usual 1 Hz sensing line with `faults=0x0000 ssr=OFF`. Leave it for 10 minutes: no unexpected `last reset` line may appear.
+- **How to break it:** unplug the thermocouple. `faults=0x0022` latches as before and `ssr=OFF`.
