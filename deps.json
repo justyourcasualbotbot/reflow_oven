@@ -11,12 +11,12 @@
       "ws-bus-embedded-c": {
         "type": "git",
         "url": "https://github.com/ws-base-libs/ws-bus-embedded-c",
-        "ref": "v0.1.0"
+        "ref": "ec1a2a9e961eb27bd6f462a3ed323ccb129eaf44"
       },
       "ws-hal-stm32f7-embedded-c": {
         "type": "git",
         "url": "https://github.com/ws-base-libs/ws-hal-stm32f7-embedded-c",
-        "ref": "v0.4.0"
+        "ref": "b88e1853fbd1a0a419a42c57b87de05d2ddfee0f"
       },
       "CMSIS_6": {
         "type": "git",
