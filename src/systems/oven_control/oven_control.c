@@ -325,7 +325,8 @@ static void s_drain(ws_oven_control_t *sys, ws_queue_t *queue,
                     ws_time_ms_t now_ms)
 {
     ws_msg_header_t hdr = { 0 };
-    uint8_t buf[WS_OVEN_CONTROL_QUEUE_PAYLOAD]; /* the larger of the two slot sizes */
+    uint8_t buf[WS_OVEN_CONTROL_QUEUE_PAYLOAD];
+    _Static_assert(WS_OVEN_CONTROL_EVENT_PAYLOAD <= sizeof(buf), "an event would not fit");
     uint16_t len = 0u;
     while (WS_OK(ws_bus_receive(queue, &hdr, buf, (uint16_t)sizeof(buf), &len))) {
         handle(sys, &hdr, buf, len, now_ms);
@@ -519,7 +520,8 @@ ws_oven_control_error_t ws_oven_control_step(ws_oven_control_t *sys)
     }
 
     const ws_time_ms_t now_ms = s_now_ms(sys);
-    /* Events first, so a command is judged on the newest temperature. */
+    /* Events first, so a command is judged on the newest temperature and an old fault cannot end a
+     * run that starts in this step. */
     s_drain(sys, &sys->evt_queue, s_handle_event, now_ms);
     sys->temp_valid = s_temp_fresh(sys, now_ms); /* once stale, only a new sample helps */
     s_drain(sys, &sys->cmd_queue, s_handle_command, now_ms);

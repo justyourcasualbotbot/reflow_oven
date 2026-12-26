@@ -181,6 +181,10 @@ static void s_expect_rejected(const char *cmd, uint32_t cid, ws_oven_control_err
     s_expect(WS_EVT_COMMAND_REJECTED, cid, &msg, sizeof(msg));
     TEST_ASSERT_EQUAL_STRING(cmd, msg.command);
     TEST_ASSERT_EQUAL(error, msg.error);
+    /* An unreadable command does not say who sent it. */
+    const bool readable = error != WS_OVEN_CONTROL_BAD_COMMAND;
+    TEST_ASSERT_EQUAL_UINT8(readable ? WS_ROLE_OPERATOR : WS_ROLE_SYSTEM, msg.actor.role);
+    TEST_ASSERT_EQUAL_UINT8(readable ? 7u : 0u, msg.actor.account_id);
     s_expect_nothing();
 }
 
@@ -395,6 +399,22 @@ static void test_a_fault_cleared_between_two_steps_still_ends_the_run(void)
     s_step();
     TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
     s_expect_aborted(0u, WS_ABORT_SAFETY, NULL);
+}
+
+/* The opposite case: a fault that was over before the run began must not end it. */
+static void test_an_old_fault_does_not_end_a_run_started_in_the_same_step(void)
+{
+    s_sample(WS_TEMP_FAULT_OPEN);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    s_sample(WS_TEMP_VALID);
+    const ws_fault_cmd_t clear = { .fault_code = WS_FAULT_NONE, .actor = k_operator };
+    TEST_ASSERT_TRUE(WS_OK(s_publish(WS_CMD_CLEAR_FAULT, 4u, &clear, sizeof(clear))));
+    s_send_profile_cmd(WS_CMD_START_RUN, WS_PROFILE_ID_SAC305, 5u);
+    TEST_ASSERT_TRUE(ws_oven_control_status(&s_oven).run_active);
+    ws_run_started_msg_t started = { 0 };
+    s_expect(WS_EVT_RUN_STARTED, 5u, &started, sizeof(started));
+    s_expect_phase(WS_PHASE_PREHEAT, 0u, 15000);
+    s_expect_nothing();
 }
 
 /* The fault event can be lost when the queue is full, so the permission is checked as well. */
@@ -626,7 +646,11 @@ static void test_status_is_blank_when_idle(void)
     while (ws_oven_control_status(&s_oven).segment_index == 0u) {
         s_turn();
     }
+    s_drain();
     s_send_abort(2u);
+    ws_run_aborted_msg_t msg = { 0 };
+    s_expect_aborted(2u, WS_ABORT_REQUESTED, &msg);
+    TEST_ASSERT_EQUAL_UINT8(1u, msg.segment_index); /* the event still says where it ended */
     const ws_oven_control_status_t st = ws_oven_control_status(&s_oven);
     TEST_ASSERT_EQUAL_UINT8(0u, st.segment_index);
     TEST_ASSERT_EQUAL_INT32(0, st.setpoint_centi_c);
@@ -668,6 +692,7 @@ int main(void)
     RUN_TEST(test_start_needs_a_good_sensor_and_permission_to_heat);
     RUN_TEST(test_a_fault_ends_the_run_and_it_never_resumes);
     RUN_TEST(test_a_fault_cleared_between_two_steps_still_ends_the_run);
+    RUN_TEST(test_an_old_fault_does_not_end_a_run_started_in_the_same_step);
     RUN_TEST(test_losing_permission_ends_the_run_without_a_fault_event);
     RUN_TEST(test_a_silent_sensor_ends_the_run);
     RUN_TEST(test_a_sample_stamped_after_the_step_began_is_fresh);

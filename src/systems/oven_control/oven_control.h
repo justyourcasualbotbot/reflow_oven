@@ -4,14 +4,18 @@
  *
  * Implements ws_isystem_t. Owns the run state, the built-in profiles, and one editable RAM profile.
  * Handles StartRun, AbortRun, SelectProfile and SaveProfile, and publishes RunStarted,
- * PhaseChanged, RunCompleted, RunAborted, ProfileSelected and ProfileSaved. Every refused command
- * is answered with CommandRejected. Answers carry the command's correlation id.
+ * PhaseChanged, RunCompleted, RunAborted, ProfileSelected and ProfileSaved. While it is running,
+ * every refused command is answered with CommandRejected. Answers carry the command's correlation
+ * id. Commands sent while it is stopped are thrown away by start() without an answer, so a sender
+ * needs a timeout.
  *
  * It decides WHAT temperature is wanted. It has no access to the heater: safety_monitor alone may
  * hold or release the output, and the control loop (P3.S2.T2) turns the setpoint into duty.
  *
  * A run ends by itself as soon as safety_monitor stops allowing heat. It never resumes: after a
- * fault is cleared, someone has to send StartRun again.
+ * fault is cleared, someone has to send StartRun again. One gap: if step() is not called while a
+ * fault is raised, cleared by an operator, and followed by a full queue of newer events, the fault
+ * goes unseen and the run continues. The single main loop cannot get there; separate tasks could.
  *
  * Apart from the bus, nothing here is locked: call every function, and heat_allowed(), from one
  * context. Before the systems become separate RTOS tasks, status, profile reads and heat_allowed()

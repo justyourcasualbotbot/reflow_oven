@@ -51,7 +51,9 @@
 #define WS_CFG_PROFILE_COOL_DONE_CENTI_C 5000
 #define WS_CFG_PROFILE_COOL_TIMEOUT_MS 3600000u
 
-/* A valid profile must never ask for something that trips the safety monitor. */
+/* A valid profile must not ask for something that trips the safety monitor. This holds for an
+ * uncalibrated sensor: F4 also checks the raw reading, so with a calibration offset below -30 C a
+ * 250 C target trips it and the run aborts. */
 #if WS_CFG_PROFILE_MAX_TARGET_CENTI_C >= WS_CFG_SAFETY_MAX_TEMP_CENTI_C
 #error "profile target limit must stay below the F4 overtemp trip"
 #endif
