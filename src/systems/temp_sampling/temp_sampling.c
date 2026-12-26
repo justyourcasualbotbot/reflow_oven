@@ -15,6 +15,11 @@ static const char *const k_system_name = "temp_sampling";
 static const char *const k_system_version = "0.1.0";
 static const char *const k_no_events[] = { NULL };
 
+ws_max31855_error_t ws_temp_read_max31855(void *ctx, ws_max31855_reading_t *out)
+{
+    return ws_max31855_read((ws_max31855_t *)ctx, out);
+}
+
 static ws_time_ms_t s_now_ms(const ws_temp_sampling_t *sys)
 {
     return (ws_time_ms_t)(sys->cfg.now_us() / UINT64_C(1000));

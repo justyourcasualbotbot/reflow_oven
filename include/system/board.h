@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include <ws/error/error.h>
+#include <ws/io/spi.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,6 +28,7 @@ typedef enum {
     WS_BOARD_IO_INIT_FAILED,
     WS_BOARD_HEATER_TICK_FAILED,
     WS_BOARD_WATCHDOG_FAILED,
+    WS_BOARD_THERMOCOUPLE_SPI_FAILED,
 } ws_board_err_t;
 WS_ERROR_TYPE(ws_board_err_t, ws_board_error_t);
 
@@ -84,6 +86,9 @@ void ws_board_irq_restore(uint32_t state);
  */
 ws_board_error_t ws_board_watchdog_start(uint32_t timeout_ms);
 void ws_board_watchdog_feed(void);
+
+/** @brief Set up the SPI bus and chip select wired to the MAX31855 and describe it in @p out. */
+ws_board_error_t ws_board_thermocouple_spi_init(ws_io_spi_device_t *out);
 
 /** @brief Why the MCU last reset, as a static string for the boot banner. */
 const char *ws_board_reset_cause(void);

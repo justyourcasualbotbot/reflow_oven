@@ -9,6 +9,7 @@
 #define WS_CFG_CONSOLE_TIMEOUT_MS 100u
 #define WS_CFG_SPI_TIMEOUT_MS 10u
 #define WS_CFG_MAX31855_MAX_HZ 5000000u
+#define WS_CFG_MAX31855_POWER_UP_MS 200u /* datasheet tCONV_PU: earlier readings may be wrong */
 
 /* Phase 2 sensing & safety defaults (overridable via Tier-2 settings in later phases). */
 #define WS_CFG_TEMP_SAMPLE_PERIOD_MS 100u

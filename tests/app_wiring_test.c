@@ -12,6 +12,7 @@
 
 #include <app_cfg.h>
 #include <board.h>
+#include <board_pins.h>
 #include <user_api.h>
 #include <ws/hal/stm32f7/gpio.h>
 #include <ws/hal/stm32f7/iwdg.h>
@@ -22,14 +23,27 @@
 #include <ws/hal/stm32f7/timer.h>
 #include <ws/hal/stm32f7/uart.h>
 
+static uint64_t s_first_read_us;
+
+static void s_on_spi_transfer(void *ctx, uint32_t timeout_ms)
+{
+    (void)ctx;
+    (void)timeout_ms;
+    if (s_first_read_us == 0u) {
+        s_first_read_us = ws_board_time_us();
+    }
+}
+
 void setUp(void)
 {
+    s_first_read_us = 0u;
     ws_rcc_fake_reset();
     ws_gpio_fake_reset();
     ws_timebase_fake_reset();
     ws_timer_fake_reset();
     ws_uart_fake_reset();
     ws_spi_fake_reset();
+    ws_spi_fake_set_on_transfer(WS_BOARD_MAX31855_SPI, s_on_spi_transfer, NULL);
     ws_iwdg_fake_reset();
     ws_system_fake_reset();
     TEST_ASSERT_TRUE(WS_OK(ws_app_start("config/firmware/app_cfg.h")));
@@ -85,6 +99,13 @@ static void test_bus_runs_under_the_interrupt_lock(void)
     TEST_ASSERT_GREATER_THAN_UINT32(6u, saves);
 }
 
+static void test_first_reading_waits_for_the_sensor_to_power_up(void)
+{
+    ws_app_step();
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT64(WS_CFG_MAX31855_POWER_UP_MS * UINT64_C(1000),
+                                        s_first_read_us);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -92,5 +113,6 @@ int main(void)
     RUN_TEST(test_stopped_app_no_longer_feeds_the_watchdog);
     RUN_TEST(test_heater_tick_is_ready_but_stopped);
     RUN_TEST(test_bus_runs_under_the_interrupt_lock);
+    RUN_TEST(test_first_reading_waits_for_the_sensor_to_power_up);
     return UNITY_END();
 }

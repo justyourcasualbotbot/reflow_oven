@@ -7,7 +7,7 @@
  * DropOldest inbound queue, and publishes TemperatureSampled on ws-bus.
  *
  * Physically HAL-free: sensor reads enter through the injected ws_temp_reader_fn_t
- * callback (wired to ws_max31855_hw_read in app_api.c, or scripted in host tests).
+ * callback (ws_temp_read_max31855 in the application, or a scripted one in host tests).
  */
 #ifndef WS_TEMP_SAMPLING_H
 #define WS_TEMP_SAMPLING_H
@@ -16,9 +16,9 @@
 #include <stdint.h>
 
 #include <isystem.h>
-#include <max31855.h>
 #include <reflow_events.h>
 #include <ws/bus/bus.h>
+#include <ws/drivers/max31855/max31855.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,6 +30,9 @@ extern "C" {
     3u /* consecutive AGREEING out-of-step readings re-anchor baseline */
 
 typedef ws_max31855_error_t (*ws_temp_reader_fn_t)(void *ctx, ws_max31855_reading_t *out);
+
+/** @brief Ready-made reader: @p ctx is an initialized ws_max31855_t. */
+ws_max31855_error_t ws_temp_read_max31855(void *ctx, ws_max31855_reading_t *out);
 
 typedef enum {
     WS_TEMP_SAMPLING_OK = 0,

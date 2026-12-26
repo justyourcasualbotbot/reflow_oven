@@ -158,3 +158,12 @@ Full step-by-step measurement table lives in `hardware/notes/bringup_sensing.md`
 - **How to run:** flash `target-debug`, open the monitor, press RESET.
 - **What to expect:** `last reset: reset pin`, then the usual 1 Hz sensing line with `faults=0x0000 ssr=OFF`. Leave it for 10 minutes: no unexpected `last reset` line may appear.
 - **How to break it:** unplug the thermocouple. `faults=0x0022` latches as before and `ssr=OFF`.
+
+### S3-HW-3: Shared Thermocouple Driver (`P3.S1.T3`, SELV bench only)
+
+- **How to run:** `scripts/build.sh target-debug`, `scripts/flash.sh target-debug`, `scripts/monitor.sh`, then press RESET.
+- **What to expect:**
+  1. The first sensing line already shows room temperature for both `tc` and `cjc`, within a few degrees of each other, with `state=VALID faults=0x0000 ssr=OFF`.
+  2. Pinch the probe tip: `tc` rises within a few seconds. `cjc` stays about the same.
+- **How to break it:** unplug the thermocouple. `state=OPEN` appears and `faults=0x0022` latches. Plug it back in: `state=VALID` returns and the fault stays latched until RESET, as before.
+- **Fails if:** `state=NOISE` or `state=SPI_COMM` appears, or the temperature differs from what the previous firmware showed.

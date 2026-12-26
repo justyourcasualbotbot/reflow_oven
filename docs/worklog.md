@@ -273,3 +273,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: hardware/safety/hazard_analysis.md, hardware/safety/fail_safe_record.md
 - commit: see branch P3.S1.T2-heater-safety-interlock
 - notes: lead re-reviewed and approved both amended safety records by chat. ws-bus-embedded-c v0.2.0 and ws-hal-stm32f7-embedded-c v0.5.0 are released and pinned by tag. `flash.sh` now says so when the ST-Link is present but the STM32 has no power (JP3 on E5V with the bench supply off). F15/F16 limits still need tuning on the dummy load (P3.S4.T1).
+
+## P3.S1.T3 — shared MAX31855 driver
+- date: 2026-12-26
+- outcome: done-with-notes (all host gates pass; on-target check S3-HW-3 pending, so the branch is not merged)
+- tests: 8/8 Unity suites on all three host presets; clang-tidy 0 findings; all target presets build; ws-hal 9/9 ctest with ws-io and 8/8 without; deliberate faults in the wiring and the adapter were each caught by a test
+- handoff: docs/test_guide.md (S3-HW-3)
+- commit: see branch P3.S1.T3-shared-max31855-driver
+- notes: driver decoding matches the removed in-project driver on 200 million frames, except that readings above 1372 C (end of the K-type range) are now rejected as noise. The app now waits 200 ms before the first reading (datasheet tCONV_PU). `lint.sh` refreshes its build description on every run. deps.json pins an unreleased ws-hal commit until v0.6.0 is tagged.

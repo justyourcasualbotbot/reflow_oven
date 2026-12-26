@@ -25,12 +25,12 @@
 #include <app_cfg.h>
 #include <board.h>
 #include <board_pins.h>
-#include <max31855.h>
 #include <reflow_events.h>
 #include <safety_monitor.h>
 #include <temp_sampling.h>
 #include <user_api.h>
 #include <ws/bus/bus.h>
+#include <ws/drivers/max31855/max31855.h>
 #include <ws/error/error.h>
 #include <ws/hal/stm32f7/gpio.h>
 #include <ws/hal/stm32f7/rcc.h>
@@ -105,6 +105,7 @@ static bool s_booted = false;
 static ws_bus_t s_p2_bus;
 static ws_queue_t s_p2_obs_queue;
 WS_BUS_QUEUE_STORAGE(s_p2_obs_store, 16u, 32u);
+static ws_max31855_t s_thermocouple;
 static ws_temp_sampling_t s_p2_temp;
 static ws_safety_monitor_t s_p2_safety;
 
@@ -142,6 +143,9 @@ static void s_p2_init(void)
 {
     s_p2_bus = (ws_bus_t){ 0 };
     s_p2_obs_queue = (ws_queue_t){ 0 };
+    ws_max31855_cfg_t sensor_cfg = { .timeout_ms = WS_CFG_SPI_TIMEOUT_MS };
+    (void)ws_board_thermocouple_spi_init(&sensor_cfg.spi);
+    (void)ws_max31855_init(&s_thermocouple, &sensor_cfg);
     (void)ws_bus_init(&s_p2_bus, &k_p2_bus_cfg);
 
     const ws_queue_cfg_t obs_cfg = {
@@ -157,8 +161,8 @@ static void s_p2_init(void)
     const ws_temp_sampling_cfg_t tcfg = {
         .bus = &s_p2_bus,
         .now_us = ws_board_time_us,
-        .reader = ws_max31855_hw_read,
-        .reader_ctx = NULL,
+        .reader = ws_temp_read_max31855,
+        .reader_ctx = &s_thermocouple,
         .sample_period_ms = WS_CFG_TEMP_SAMPLE_PERIOD_MS,
         .filter_window = 1u,
         .cal_offset_centi_c = 0,

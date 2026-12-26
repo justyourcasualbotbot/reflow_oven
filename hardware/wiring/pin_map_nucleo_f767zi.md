@@ -65,4 +65,4 @@
 
 1. All Verify rows above are cleared against `UM1974 Rev 11`, `DS11532`, `RM0410 Rev 5`, and `STM32CubeF7 Nucleo-144 BSP`.
 2. Notice that the external breadboard signals (`D13` SCK, `D12` MISO, `D10` CS, `D8` SSR, `+3.3 V`, `GND`) preserve the **exact same Arduino silkscreen labels** across both boards, minimizing wiring error while routing cleanly to the Nucleo's `CN7`/`CN8`/`CN11` pins.
-3. Firmware (`boards/nucleo_f767zi/board_pins.h`, `board_init.c`, and `src/drivers/max31855/max31855.c`) reads its pin/AF/instance assignments directly from §B above — never hardcoded to DISCO.
+3. Firmware (`boards/nucleo_f767zi/board_pins.h`, `board_init.c`, and `boards/common/board_thermocouple.c`) reads its pin/AF/instance assignments directly from §B above — never hardcoded to DISCO.

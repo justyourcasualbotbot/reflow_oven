@@ -14,12 +14,12 @@
 #include <app_cfg.h>
 #include <board.h>
 #include <heater_output.h>
-#include <max31855.h>
 #include <reflow_events.h>
 #include <safety_monitor.h>
 #include <temp_sampling.h>
 #include <user_api.h>
 #include <ws/bus/bus.h>
+#include <ws/drivers/max31855/max31855.h>
 
 static const ws_bus_cfg_t k_bus_cfg = {
     .max_subscribers = 8u,
@@ -32,6 +32,7 @@ static ws_bus_t s_bus;
 static ws_temp_sampling_t s_temp_sampling;
 static ws_safety_monitor_t s_safety_monitor;
 static ws_heater_output_t s_heater;
+static ws_max31855_t s_thermocouple;
 static bool s_running = false;
 static bool s_hello_emitted = false;
 #if !defined(REFLOW_PLATFORM_HOST)
@@ -61,6 +62,17 @@ static void s_write_ssr(void *ctx, bool on)
 static void s_heater_tick(void *ctx)
 {
     ws_heater_output_tick((ws_heater_output_t *)ctx);
+}
+
+static bool s_thermocouple_init(void)
+{
+    ws_max31855_cfg_t cfg = { .timeout_ms = WS_CFG_SPI_TIMEOUT_MS };
+    if (WS_FAILED(ws_board_thermocouple_spi_init(&cfg.spi)) ||
+        WS_FAILED(ws_max31855_init(&s_thermocouple, &cfg))) {
+        return false;
+    }
+    ws_board_delay_ms(WS_CFG_MAX31855_POWER_UP_MS);
+    return true;
 }
 
 static bool s_heater_init(void)
@@ -216,7 +228,7 @@ ws_app_error_t ws_app_start(const char *config_path)
         return WS_ERR(ws_app_error_t, WS_APP_BOARD_INIT_FAILED, WS_SEVERITY_FATAL,
                       "heater output init failed", "ws_app.start");
     }
-    if (WS_FAILED(ws_max31855_hw_init())) {
+    if (!s_thermocouple_init()) {
         s_kill_heater(NULL);
         return WS_ERR(ws_app_error_t, WS_APP_BOARD_INIT_FAILED, WS_SEVERITY_FATAL,
                       "MAX31855 SPI init failed", "ws_app.start");
@@ -230,8 +242,8 @@ ws_app_error_t ws_app_start(const char *config_path)
     const ws_temp_sampling_cfg_t temp_cfg = {
         .bus = &s_bus,
         .now_us = ws_board_time_us,
-        .reader = ws_max31855_hw_read,
-        .reader_ctx = NULL,
+        .reader = ws_temp_read_max31855,
+        .reader_ctx = &s_thermocouple,
         .sample_period_ms = WS_CFG_TEMP_SAMPLE_PERIOD_MS,
         .filter_window = WS_CFG_TEMP_FILTER_WINDOW,
         .cal_offset_centi_c = 0,
