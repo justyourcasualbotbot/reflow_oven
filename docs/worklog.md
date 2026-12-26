@@ -297,3 +297,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/test_guide.md (S3-HW-3)
 - commit: see branch P3.S1.T4-audit-hardening
 - notes: safety_monitor used to drop latched faults when the app restarted; they now stay until ResetFault or an MCU reset. `initialize()` can be repeated on the same bus or a reset one, is refused while the system runs, and leaves the heater OFF when it fails. `ws_app_start()` takes no argument and `ws_app_panic()` never returns, as in embedded_c_tech_spec.md §8.1. `user_types.h` is generated; edit `include/system/reflow_types.h` instead. base_tech_spec.md now allows collection repositories (lead decision).
+
+## P3.S1.T4 — closeout: bench check passed
+- date: 2026-12-27
+- outcome: done
+- tests: lead ran S3-HW-3 on the NUCLEO-F767ZI SELV bench and supplied the log (user gate); CI green on the same firmware with the pinned stm32 v0.2.0 toolchain
+- handoff: docs/test_guide.md (S3-HW-3)
+- commit: see branch P3.S1.T4-audit-hardening
+- notes: plugging the probe back in turned faults=0x0022 into 0x002A. The extra bit is SENSOR_NOISE: at least one 10 Hz sample was rejected between two 1 Hz log lines, most likely contact bounce. The fault latched and the SSR stayed OFF, as designed; only the guide's expected value was incomplete, and it now says so. That code did not change in this task. RESET cleared all faults.

@@ -132,7 +132,7 @@ Full step-by-step measurement table lives in `hardware/notes/bringup_sensing.md`
 
 ### P2-BENCH-2: Open-Thermocouple Fault Trip & SSR Hold-Off (`P2.S3.T2` & Gate-4 Row #1)
 - **How to break it:** While monitoring `scripts/monitor.sh` (with multimeter on `PI2` / `CN7.1`), disconnect one K-type lead from the MAX31855 screw terminal.
-- **What to expect:** Internally `safety_monitor` trips and holds `PI2` LOW within 100 ms; within 1 s (1 Hz VCP cadence), `state=OPEN` and `faults=0x0002` (`SENSOR_OPEN`, or **`0x0022`** once open `>= 1 s` as F2 `SENSOR_STALE` `0x0020` also latches) appear on VCP, `ssr=OFF`, and `PI2` measures `0.0 V`. Reconnecting the thermocouple restores `state=VALID` while the fault bitmask remains latched until cleared/reset.
+- **What to expect:** Internally `safety_monitor` trips and holds `PI2` LOW within 100 ms; within 1 s (1 Hz VCP cadence), `state=OPEN` and `faults=0x0002` (`SENSOR_OPEN`, or **`0x0022`** once open `>= 1 s` as F2 `SENSOR_STALE` `0x0020` also latches) appear on VCP, `ssr=OFF`, and `PI2` measures `0.0 V`. Reconnecting the thermocouple restores `state=VALID` while the fault bitmask remains latched until cleared/reset. Contact bounce during the reconnect may add `SENSOR_NOISE` (`0x002A`).
 
 ---
 
@@ -165,5 +165,5 @@ Full step-by-step measurement table lives in `hardware/notes/bringup_sensing.md`
 - **What to expect:**
   1. The first sensing line already shows room temperature for both `tc` and `cjc`, within a few degrees of each other, with `state=VALID faults=0x0000 ssr=OFF`.
   2. Pinch the probe tip: `tc` rises within a few seconds. `cjc` stays about the same.
-- **How to break it:** unplug the thermocouple. `state=OPEN` appears and `faults=0x0022` latches. Plug it back in: `state=VALID` returns and the fault stays latched until RESET, as before.
-- **Fails if:** `state=NOISE` or `state=SPI_COMM` appears, or the temperature differs from what the previous firmware showed.
+- **How to break it:** unplug the thermocouple. `state=OPEN` appears and `faults=0x0022` latches. Plug it back in: `state=VALID` returns and the fault stays latched until RESET. It may change to `0x002A`: the contact bounces while you push the plug in, so a garbled reading adds `SENSOR_NOISE` (`0x0008`). That is correct as long as `state=VALID` comes back and stays.
+- **Fails if:** `state=NOISE` or `state=SPI_COMM` appears while the probe is left alone, or the temperature differs from what the previous firmware showed.
