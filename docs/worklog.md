@@ -281,3 +281,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/test_guide.md (S3-HW-3)
 - commit: see branch P3.S1.T3-shared-max31855-driver
 - notes: driver decoding matches the removed in-project driver on 200 million frames, except that readings above 1372 C (end of the K-type range) are now rejected as noise. The app now waits 200 ms before the first reading (datasheet tCONV_PU). `lint.sh` refreshes its build description on every run. deps.json pins an unreleased ws-hal commit until v0.6.0 is tagged.
+
+## P3.S1.T3 — closeout: bench check passed, ws-hal v0.6.0 released
+- date: 2026-12-26
+- outcome: done
+- tests: lead ran S3-HW-3 on the NUCLEO-F767ZI SELV bench and reported a pass (user gate); all host gates re-run with every library pinned by tag
+- handoff: docs/test_guide.md (S3-HW-3)
+- commit: see branch P3.S1.T3-shared-max31855-driver
+- notes: ws-hal-stm32f7-embedded-c v0.6.0 is the same commit the bench check used (1225a43), so nothing changed after the test. `ws-tools` `sync.sh` now also keeps one checkout per pinned version in `$WS_ROOT/ws-cache/libs/`, and the project's CMake uses those first. max31855 is listed as bench-verified in the `ws-drivers-embedded-c` catalog.

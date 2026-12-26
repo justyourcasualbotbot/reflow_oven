@@ -236,7 +236,7 @@
 - **Depends:** P3.S1.T1.
 - **Learn:** two drivers that each pass their tests can still defeat each other when wired together.
 
-**P3.S1.T3 — shared MAX31855 driver**
+**P3.S1.T3 — shared MAX31855 driver *(COMPLETE 2026-12-26)***
 - **Deliverable:** the thermocouple driver comes from `ws-drivers-embedded-c` through `ws-io-embedded-c` and the SPI adapter in `ws-hal-stm32f7-embedded-c`; the in-project copy is removed; the first reading waits for the sensor's 200 ms power-up time.
 - **Outputs:** `boards/common/board_thermocouple.c`, `include/system/board.h`, `src/app/app_api.c`, `src/systems/temp_sampling/**`, `deps.json`, `CMakeLists.txt`, tests; upstream `ws-hal-stm32f7-embedded-c` `v0.6.0`.
 - **Tests:** `board_thermocouple_test` on both boards' pins; `app_wiring_test` checks the power-up wait; on target `S3-HW-3` (`docs/test_guide.md`).
