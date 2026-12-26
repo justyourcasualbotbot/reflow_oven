@@ -272,6 +272,15 @@ function(_reflow_verify_git_pin name dir pin)
         OUTPUT_VARIABLE _want
         RESULT_VARIABLE _rc2
         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    # A branch pin follows origin; a local branch of that name may be older or missing.
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${dir}" rev-parse --verify "refs/remotes/origin/${pin}^{commit}"
+        OUTPUT_VARIABLE _want_branch
+        RESULT_VARIABLE _rc3
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(_rc1 EQUAL 0 AND _rc3 EQUAL 0 AND _head STREQUAL _want_branch)
+        return()
+    endif()
     if(NOT _rc1 EQUAL 0 OR NOT _rc2 EQUAL 0 OR NOT _head STREQUAL _want)
         message(FATAL_ERROR
             "deps.json: '${name}' at ${dir} does not match pinned ref '${pin}' "
@@ -283,7 +292,9 @@ function(_reflow_resolve_entry name url pin)
     if(_ws_root_env)
         # Prefer the per-version checkout: projects pinning different versions do not collide there.
         # Fall back to the single legacy checkout, which only matches the last synced pin.
-        string(REPLACE "/" "_" _pin_dir "${pin}")
+        # Directory names are encoded as in ws-tools/sync.sh. Branch pins only exist in ws-libs/.
+        string(REPLACE "%" "%25" _pin_dir "${pin}")
+        string(REPLACE "/" "%2F" _pin_dir "${_pin_dir}")
         set(_synced "${_ws_root_env}/ws-cache/libs/${name}/${_pin_dir}")
         if(NOT EXISTS "${_synced}")
             set(_synced "${_ws_root_env}/ws-libs/${name}")
@@ -384,14 +395,14 @@ endif()
 
 # Populate CI FetchContent entries if $WS_ROOT was absent.
 # Order matters: silicon headers (CMSIS_6, cmsis_device_f7) first so Include/ dirs exist on disk
-# before ws-hal configures, then ws-error-embedded-c before bus/hal, and skip Unity on cross-builds.
+# before ws-hal configures, then ws-error-embedded-c and ws-io-embedded-c before their users, and skip Unity on cross-builds.
 if(_reflow_fc_names)
     list(REMOVE_DUPLICATES _reflow_fc_names)
     if(CMAKE_CROSSCOMPILING)
         list(REMOVE_ITEM _reflow_fc_names "Unity")
     endif()
     set(_reflow_fc_ordered "")
-    foreach(_prio IN ITEMS CMSIS_6 cmsis_device_f7 ws-error-embedded-c)
+    foreach(_prio IN ITEMS CMSIS_6 cmsis_device_f7 ws-error-embedded-c ws-io-embedded-c)
         if(_prio IN_LIST _reflow_fc_names)
             list(REMOVE_ITEM _reflow_fc_names "${_prio}")
             list(APPEND _reflow_fc_ordered "${_prio}")
@@ -403,13 +414,15 @@ if(_reflow_fc_names)
     endforeach()
 endif()
 
-# Add synced CMake-based dependencies from $WS_ROOT/ws-libs/ (ws-error first so bus/hal find it).
+# Add synced CMake-based dependencies from $WS_ROOT/ws-libs/ (ws-error, then ws-io, so the rest find them).
 if(_reflow_cmake_deps)
     list(REMOVE_DUPLICATES _reflow_cmake_deps)
-    if("ws-error-embedded-c" IN_LIST _reflow_cmake_deps)
-        list(REMOVE_ITEM _reflow_cmake_deps "ws-error-embedded-c")
-        list(PREPEND _reflow_cmake_deps "ws-error-embedded-c")
-    endif()
+    foreach(_first IN ITEMS ws-io-embedded-c ws-error-embedded-c) # last one ends up first
+        if(_first IN_LIST _reflow_cmake_deps)
+            list(REMOVE_ITEM _reflow_cmake_deps "${_first}")
+            list(PREPEND _reflow_cmake_deps "${_first}")
+        endif()
+    endforeach()
     foreach(_dep IN LISTS _reflow_cmake_deps)
         if(CMAKE_CROSSCOMPILING AND _dep STREQUAL "Unity")
             continue()
