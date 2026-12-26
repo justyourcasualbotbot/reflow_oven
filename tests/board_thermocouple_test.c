@@ -30,6 +30,15 @@ static bool s_cs_is_high(void)
     return cs.level;
 }
 
+static void s_check_spi_pin(ws_gpio_port_t port, uint8_t pin)
+{
+    ws_gpio_fake_pin_state_t st = { 0 };
+    TEST_ASSERT_TRUE(ws_gpio_fake_get_pin_state(port, pin, &st));
+    TEST_ASSERT_TRUE(st.configured);
+    TEST_ASSERT_EQUAL_INT(WS_GPIO_MODE_ALTERNATE, st.mode);
+    TEST_ASSERT_EQUAL_UINT8(WS_BOARD_MAX31855_SPI_AF, st.af);
+}
+
 static void s_on_transfer(void *ctx, uint32_t timeout_ms)
 {
     (void)ctx;
@@ -54,6 +63,19 @@ void setUp(void)
 
 void tearDown(void)
 {
+}
+
+static void test_only_the_wired_pins_are_claimed(void)
+{
+    s_check_spi_pin(WS_BOARD_MAX31855_SCK_PORT, WS_BOARD_MAX31855_SCK_PIN);
+    s_check_spi_pin(WS_BOARD_MAX31855_MISO_PORT, WS_BOARD_MAX31855_MISO_PIN);
+    TEST_ASSERT_EQUAL_INT(WS_SPI_MODE_0, ws_spi_fake_mode(WS_BOARD_MAX31855_SPI));
+
+    /* The chip has no data input. On the NUCLEO this pin also belongs to Ethernet. */
+    ws_gpio_fake_pin_state_t mosi = { 0 };
+    TEST_ASSERT_TRUE(
+        ws_gpio_fake_get_pin_state(WS_BOARD_MAX31855_MOSI_PORT, WS_BOARD_MAX31855_MOSI_PIN, &mosi));
+    TEST_ASSERT_FALSE(mosi.configured);
 }
 
 static void test_reads_over_the_board_pins(void)
@@ -94,6 +116,7 @@ static void test_missing_output_is_rejected(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_only_the_wired_pins_are_claimed);
     RUN_TEST(test_reads_over_the_board_pins);
     RUN_TEST(test_bus_failures_release_chip_select);
     RUN_TEST(test_missing_output_is_rejected);

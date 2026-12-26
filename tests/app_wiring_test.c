@@ -23,19 +23,22 @@
 #include <ws/hal/stm32f7/timer.h>
 #include <ws/hal/stm32f7/uart.h>
 
+static bool s_saw_read;
 static uint64_t s_first_read_us;
 
 static void s_on_spi_transfer(void *ctx, uint32_t timeout_ms)
 {
     (void)ctx;
     (void)timeout_ms;
-    if (s_first_read_us == 0u) {
+    if (!s_saw_read) {
+        s_saw_read = true;
         s_first_read_us = ws_board_time_us();
     }
 }
 
 void setUp(void)
 {
+    s_saw_read = false;
     s_first_read_us = 0u;
     ws_rcc_fake_reset();
     ws_gpio_fake_reset();
@@ -102,6 +105,7 @@ static void test_bus_runs_under_the_interrupt_lock(void)
 static void test_first_reading_waits_for_the_sensor_to_power_up(void)
 {
     ws_app_step();
+    TEST_ASSERT_TRUE(s_saw_read);
     TEST_ASSERT_GREATER_OR_EQUAL_UINT64(WS_CFG_MAX31855_POWER_UP_MS * UINT64_C(1000),
                                         s_first_read_us);
 }
