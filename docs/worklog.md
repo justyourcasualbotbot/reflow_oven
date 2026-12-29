@@ -313,3 +313,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: src/systems/oven_control/oven_control.h
 - commit: see branch P3.S2.T1-profile-engine
 - notes: lead chose the starter profiles, edit limits, slow-oven rule and end-of-run temperature (project_understanding.md §14). `oven_control` is built and tested but not started by the app: P3.S2.T2 wires it in together with the control loop. Its command slots grew from 32 B to 128 B so a profile is saved in one message. Events have their own DropOldest queue (review finding): a refused sample would fail temp_sampling and starve the watchdog. New events `ProfileSelected` and `CommandRejected`. Targets may not fall from one segment to the next, and ramps below 0.1 C/s are refused. Second review: Opus 5.6 instead of Neon (Antigravity quota, lead approved): 0 critical, 0 major, 5 minor, all addressed (3 test gaps closed, one static assert, three limits documented). Third review: Neon `high` on 6ade429: 0 critical, 0 major, 2 minor. Fixed on the lead's decision (2026-12-30): a default profile outside the limits can no longer be selected and raises a warning; Neon reviewed that change too (0 critical, 0 major, 2 minor, both fixed). Declined: a ramp-time overflow that needs a reading near -42,850 C.
+
+## P3.S2.T1 — closeout: approved by the lead
+- date: 2026-12-30
+- outcome: done
+- tests: CI green on 2668138; 10/10 Unity suites on four host presets, all target presets build, clang-tidy 0 findings, 54 deliberate faults caught. Not run on the board: the app does not start `oven_control` until P3.S2.T2
+- handoff: docs/project_plan.md (contract for P3.S2.T2 under P3.S2.T1)
+- commit: see branch P3.S2.T1-profile-engine
+- notes: lead approved the merge to main (Gate 4). 2668138 moves one check from initialize to setup as the last review suggested; it was checked by its author and CI only. Open for P3.S2.T2: calibration offset limit, a new abort reason for an inhibited heater, and re-initializing `oven_control` when a setting changes a profile limit.
