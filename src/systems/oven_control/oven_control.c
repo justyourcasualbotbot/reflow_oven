@@ -417,11 +417,6 @@ static ws_system_error_t s_sys_initialize(void *self, const void *cfg,
         return s_init_failed(sys, "oven_control could not attach to the bus");
     }
 
-    /* The limits may have changed: never keep showing a selection that can no longer run. */
-    const ws_profile_t *selected = NULL;
-    if (s_find_profile(sys, sys->selected_id, &selected) != WS_OVEN_CONTROL_OK) {
-        sys->selected_id = (uint8_t)WS_PROFILE_ID_NONE;
-    }
     sys->temp_valid = false;
     sys->initialized = true;
     sys->health = (ws_health_status_t){ .state = WS_HEALTH_STOPPED, .detail = "initialized" };
@@ -525,6 +520,11 @@ ws_oven_control_error_t ws_oven_control_setup(ws_oven_control_t *sys,
     /* Leave the rest alone: the bus may still point at the queue, and the RAM profile must stay. */
     sys->vtable = &k_vtable;
     sys->cfg = *cfg;
+    /* The limits may have changed: never keep showing a selection that can no longer run. */
+    const ws_profile_t *selected = NULL;
+    if (s_find_profile(sys, sys->selected_id, &selected) != WS_OVEN_CONTROL_OK) {
+        sys->selected_id = (uint8_t)WS_PROFILE_ID_NONE;
+    }
     sys->initialized = false;
     sys->health = (ws_health_status_t){ .state = WS_HEALTH_STOPPED, .detail = "uninitialized" };
     return WS_ERR_OK(ws_oven_control_error_t);

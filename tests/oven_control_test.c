@@ -645,7 +645,15 @@ static void test_tighter_limits_retire_the_saved_profile(void)
     s_restart_with_max_target(15000); /* still fits: stays selected */
     TEST_ASSERT_EQUAL_UINT8(WS_PROFILE_ID_RAM, ws_oven_control_status(&s_oven).selected_id);
 
-    s_restart_with_max_target(14999);
+    /* The new limits count from setup on, not only once the system runs again. */
+    ws_oven_control_cfg_t tight = k_cfg;
+    tight.limits.max_target_centi_c = 14999;
+    TEST_ASSERT_TRUE(WS_OK(ws_oven_control_vtable()->stop(&s_oven)));
+    TEST_ASSERT_TRUE(WS_OK(ws_oven_control_setup(&s_oven, &tight)));
+    TEST_ASSERT_EQUAL_UINT8(WS_PROFILE_ID_NONE, ws_oven_control_status(&s_oven).selected_id);
+    TEST_ASSERT_TRUE(WS_OK(ws_oven_control_vtable()->initialize(&s_oven, NULL, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_OK(ws_oven_control_vtable()->start(&s_oven)));
+    s_drain();
     TEST_ASSERT_EQUAL_UINT8(WS_PROFILE_ID_NONE, ws_oven_control_status(&s_oven).selected_id);
     s_send_profile_cmd(WS_CMD_SELECT_PROFILE, WS_PROFILE_ID_RAM, 3u);
     s_expect_rejected(WS_CMD_SELECT_PROFILE, 3u, WS_OVEN_CONTROL_PROFILE_OUT_OF_RANGE);
