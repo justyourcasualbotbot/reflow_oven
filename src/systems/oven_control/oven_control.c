@@ -72,13 +72,21 @@ static void s_reject(ws_oven_control_t *sys, const ws_msg_header_t *cmd, ws_oven
     s_publish(sys, WS_EVT_COMMAND_REJECTED, cmd->correlation_id, &msg, (uint16_t)sizeof(msg));
 }
 
-static const ws_profile_t *s_find_profile(const ws_oven_control_t *sys, uint8_t id)
+/** Look up a profile that may be used now. @p out is NULL unless the result is OK. */
+static ws_oven_control_err_t s_find_profile(const ws_oven_control_t *sys, uint8_t id,
+                                            const ws_profile_t **out)
 {
-    if (id == WS_PROFILE_ID_RAM) {
-        /* Empty, or saved under wider limits than the ones in force now: not usable. */
-        return ws_profile_is_valid(&sys->ram_profile, &sys->cfg.limits) ? &sys->ram_profile : NULL;
+    const ws_profile_t *profile =
+        (id == WS_PROFILE_ID_RAM) ? &sys->ram_profile : ws_profile_builtin(id);
+    *out = NULL;
+    if (profile == NULL || profile->id != id) {
+        return WS_OVEN_CONTROL_PROFILE_INVALID; /* unknown id, or the RAM slot is empty */
     }
-    return ws_profile_builtin(id);
+    if (!ws_profile_is_valid(profile, &sys->cfg.limits)) {
+        return WS_OVEN_CONTROL_PROFILE_OUT_OF_RANGE;
+    }
+    *out = profile;
+    return WS_OVEN_CONTROL_OK;
 }
 
 static bool s_temp_fresh(const ws_oven_control_t *sys, ws_time_ms_t now_ms)
@@ -174,20 +182,20 @@ static void s_advance_run(ws_oven_control_t *sys, ws_time_ms_t now_ms)
 static void s_handle_start(ws_oven_control_t *sys, const ws_msg_header_t *hdr,
                            const ws_profile_cmd_t *cmd, ws_time_ms_t now_ms)
 {
-    ws_oven_control_err_t refusal = WS_OVEN_CONTROL_OK;
+    const ws_profile_t *profile = NULL;
+    ws_oven_control_err_t refusal = s_find_profile(sys, cmd->profile_id, &profile);
     if (sys->engine.active) {
         refusal = WS_OVEN_CONTROL_RUN_STATE_CONFLICT;
-    } else if (s_find_profile(sys, cmd->profile_id) == NULL) {
-        refusal = WS_OVEN_CONTROL_PROFILE_INVALID;
+    } else if (refusal != WS_OVEN_CONTROL_OK) {
+        /* keep the reason found above */
     } else if (!s_temp_fresh(sys, now_ms)) {
         refusal = WS_OVEN_CONTROL_SENSOR_NOT_READY;
     } else if (!s_heat_allowed(sys)) {
         refusal = WS_OVEN_CONTROL_HEAT_NOT_ALLOWED;
     } else {
-        refusal =
-            ws_profile_engine_start(&sys->engine, &sys->cfg.limits,
-                                    s_find_profile(sys, cmd->profile_id), sys->temp_centi_c, now_ms)
-                .code;
+        refusal = ws_profile_engine_start(&sys->engine, &sys->cfg.limits, profile,
+                                          sys->temp_centi_c, now_ms)
+                      .code;
     }
     if (refusal != WS_OVEN_CONTROL_OK) {
         s_reject(sys, hdr, refusal, cmd->actor, now_ms);
@@ -216,10 +224,12 @@ static void s_publish_profile_event(ws_oven_control_t *sys, const char *type,
 static void s_handle_select(ws_oven_control_t *sys, const ws_msg_header_t *hdr,
                             const ws_profile_cmd_t *cmd, ws_time_ms_t now_ms)
 {
+    const ws_profile_t *profile = NULL;
+    const ws_oven_control_err_t found = s_find_profile(sys, cmd->profile_id, &profile);
     if (sys->engine.active) {
         s_reject(sys, hdr, WS_OVEN_CONTROL_RUN_STATE_CONFLICT, cmd->actor, now_ms);
-    } else if (s_find_profile(sys, cmd->profile_id) == NULL) {
-        s_reject(sys, hdr, WS_OVEN_CONTROL_PROFILE_INVALID, cmd->actor, now_ms);
+    } else if (found != WS_OVEN_CONTROL_OK) {
+        s_reject(sys, hdr, found, cmd->actor, now_ms);
     } else {
         sys->selected_id = cmd->profile_id;
         s_publish_profile_event(sys, WS_EVT_PROFILE_SELECTED, hdr, cmd->profile_id, cmd->actor,
@@ -407,6 +417,11 @@ static ws_system_error_t s_sys_initialize(void *self, const void *cfg,
         return s_init_failed(sys, "oven_control could not attach to the bus");
     }
 
+    /* The limits may have changed: never keep showing a selection that can no longer run. */
+    const ws_profile_t *selected = NULL;
+    if (s_find_profile(sys, sys->selected_id, &selected) != WS_OVEN_CONTROL_OK) {
+        sys->selected_id = (uint8_t)WS_PROFILE_ID_NONE;
+    }
     sys->temp_valid = false;
     sys->initialized = true;
     sys->health = (ws_health_status_t){ .state = WS_HEALTH_STOPPED, .detail = "initialized" };
@@ -428,7 +443,10 @@ static ws_system_error_t s_sys_start(void *self)
     ws_queue_flush(&sys->cmd_queue); /* a StartRun from before a stop must not start a run */
     sys->temp_valid = false;
     sys->running = true;
-    s_update_health(sys, WS_HEALTH_HEALTHY, "ready", s_now_ms(sys));
+    const bool builtins_ok = ws_profile_builtins_valid(&sys->cfg.limits);
+    s_update_health(sys, builtins_ok ? WS_HEALTH_HEALTHY : WS_HEALTH_DEGRADED,
+                    builtins_ok ? "ready" : "a default profile is set outside the allowed range",
+                    s_now_ms(sys));
     return WS_ERR_OK(ws_system_error_t);
 }
 
@@ -548,8 +566,8 @@ ws_oven_control_status_t ws_oven_control_status(const ws_oven_control_t *sys)
 
 bool ws_oven_control_get_profile(const ws_oven_control_t *sys, uint8_t id, ws_profile_t *out)
 {
-    const ws_profile_t *profile = (sys != NULL) ? s_find_profile(sys, id) : NULL;
-    if (profile == NULL || out == NULL) {
+    const ws_profile_t *profile = NULL;
+    if (sys == NULL || out == NULL || s_find_profile(sys, id, &profile) != WS_OVEN_CONTROL_OK) {
         return false;
     }
     *out = *profile;

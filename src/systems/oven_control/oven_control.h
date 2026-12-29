@@ -9,6 +9,10 @@
  * id. Commands sent while it is stopped are thrown away by start() without an answer, so a sender
  * needs a timeout.
  *
+ * A profile outside the limits in force, built-in or saved, cannot be read, selected or started;
+ * the answer is PROFILE_OUT_OF_RANGE. If that rules out a built-in profile, health is DEGRADED
+ * while the system runs, so the user is told why it is missing. The other profiles still work.
+ *
  * It decides WHAT temperature is wanted. It has no access to the heater: safety_monitor alone may
  * hold or release the output, and the control loop (P3.S2.T2) turns the setpoint into duty.
  *
@@ -115,7 +119,7 @@ ws_oven_control_error_t ws_oven_control_step(ws_oven_control_t *sys);
 
 ws_oven_control_status_t ws_oven_control_status(const ws_oven_control_t *sys);
 
-/** @brief Copy a profile out. Returns false for an unknown id or an empty RAM slot. */
+/** @brief Copy a profile out. Returns false if it is unknown, empty, or outside the limits. */
 bool ws_oven_control_get_profile(const ws_oven_control_t *sys, uint8_t id, ws_profile_t *out);
 
 #ifdef __cplusplus

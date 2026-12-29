@@ -291,6 +291,14 @@ static void test_builtin_profiles(void)
     TEST_ASSERT_NULL(ws_profile_builtin(WS_PROFILE_ID_NONE));
     TEST_ASSERT_NULL(ws_profile_builtin(WS_PROFILE_ID_RAM));
     TEST_ASSERT_NULL(ws_profile_builtin(99u));
+
+    TEST_ASSERT_TRUE(ws_profile_builtins_valid(&k_limits));
+    ws_profile_limits_t tight = k_limits;
+    tight.max_target_centi_c = 23999; /* rules out SAC305 only */
+    TEST_ASSERT_FALSE(ws_profile_builtins_valid(&tight));
+    tight = k_limits;
+    tight.min_ramp_centi_c_per_s = 26u; /* rules out Sn63Pb37 only */
+    TEST_ASSERT_FALSE(ws_profile_builtins_valid(&tight));
 }
 
 int main(void)

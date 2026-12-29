@@ -46,7 +46,7 @@ static bool s_heat_allowed(void *ctx)
     return ws_safety_monitor_is_output_allowed((const ws_safety_monitor_t *)ctx);
 }
 
-static const ws_bus_cfg_t k_bus_cfg = { .max_subscribers = 4u, .now_us = s_now_us };
+static const ws_bus_cfg_t k_bus_cfg = { .max_subscribers = 5u, .now_us = s_now_us };
 
 static const ws_safety_cfg_t k_safety_cfg = {
     .bus = &s_bus,
@@ -623,18 +623,84 @@ static void test_an_old_sample_never_becomes_fresh_again(void)
     s_expect_rejected(WS_CMD_START_RUN, 1u, WS_OVEN_CONTROL_SENSOR_NOT_READY);
 }
 
-static void test_tighter_limits_retire_the_saved_profile(void)
+/** Restart oven_control with a lower temperature limit. */
+static void s_restart_with_max_target(ws_temp_centi_c_t max_target)
 {
     const ws_isystem_t *oven = ws_oven_control_vtable();
-    s_send_save(&k_custom, 1u);
-    s_drain();
-    ws_oven_control_cfg_t tight = k_cfg;
-    tight.limits.max_target_centi_c = 14000;
+    ws_oven_control_cfg_t cfg = k_cfg;
+    cfg.limits.max_target_centi_c = max_target;
     TEST_ASSERT_TRUE(WS_OK(oven->stop(&s_oven)));
-    TEST_ASSERT_TRUE(WS_OK(oven->initialize(&s_oven, &tight, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_OK(oven->initialize(&s_oven, &cfg, NULL, 0u)));
     TEST_ASSERT_TRUE(WS_OK(oven->start(&s_oven)));
+    s_turn();
+    s_drain();
+}
+
+static void test_tighter_limits_retire_the_saved_profile(void)
+{
+    s_send_save(&k_custom, 1u);
     s_send_profile_cmd(WS_CMD_SELECT_PROFILE, WS_PROFILE_ID_RAM, 2u);
-    s_expect_rejected(WS_CMD_SELECT_PROFILE, 2u, WS_OVEN_CONTROL_PROFILE_INVALID);
+    TEST_ASSERT_EQUAL_UINT8(WS_PROFILE_ID_RAM, ws_oven_control_status(&s_oven).selected_id);
+
+    s_restart_with_max_target(15000); /* still fits: stays selected */
+    TEST_ASSERT_EQUAL_UINT8(WS_PROFILE_ID_RAM, ws_oven_control_status(&s_oven).selected_id);
+
+    s_restart_with_max_target(14999);
+    TEST_ASSERT_EQUAL_UINT8(WS_PROFILE_ID_NONE, ws_oven_control_status(&s_oven).selected_id);
+    s_send_profile_cmd(WS_CMD_SELECT_PROFILE, WS_PROFILE_ID_RAM, 3u);
+    s_expect_rejected(WS_CMD_SELECT_PROFILE, 3u, WS_OVEN_CONTROL_PROFILE_OUT_OF_RANGE);
+}
+
+/* A default profile the oven will not run must not look usable, and the user must be told why. */
+static void test_a_default_profile_outside_the_limits_is_blocked_with_a_warning(void)
+{
+    const ws_isystem_t *oven = ws_oven_control_vtable();
+    ws_profile_t out = { 0 };
+    TEST_ASSERT_EQUAL(WS_HEALTH_HEALTHY, oven->health(&s_oven).state);
+    s_send_profile_cmd(WS_CMD_SELECT_PROFILE, WS_PROFILE_ID_SAC305, 1u);
+
+    static ws_queue_t health_obs;
+    WS_BUS_QUEUE_STORAGE(health_storage, 8u, 32u);
+    static const char *const k_health[] = { WS_EVT_HEALTH_CHANGED };
+    const ws_queue_cfg_t health_cfg = {
+        .depth = 8u,
+        .payload_size = 32u,
+        .overflow = WS_OVERFLOW_REJECT,
+        .filters = k_health,
+        .filter_count = 1u,
+        .storage = &health_storage,
+    };
+    health_obs = (ws_queue_t){ 0 };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_subscribe(&s_bus, &health_cfg, &health_obs)));
+
+    s_restart_with_max_target(23999); /* SAC305 peaks at 240 C, Sn63Pb37 at 210 C */
+    TEST_ASSERT_EQUAL(WS_HEALTH_DEGRADED, oven->health(&s_oven).state);
+    TEST_ASSERT_EQUAL_STRING("a default profile is set outside the allowed range",
+                             oven->health(&s_oven).detail);
+    ws_msg_header_t hdr = { 0 };
+    ws_health_changed_msg_t msg = { 0 };
+    uint16_t len = 0u;
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_receive(&health_obs, &hdr, &msg, sizeof(msg), &len)));
+    TEST_ASSERT_EQUAL(WS_HEALTH_STOPPED, msg.state);
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_receive(&health_obs, &hdr, &msg, sizeof(msg), &len)));
+    TEST_ASSERT_EQUAL(WS_HEALTH_DEGRADED, msg.state);
+
+    TEST_ASSERT_EQUAL_UINT8(WS_PROFILE_ID_NONE, ws_oven_control_status(&s_oven).selected_id);
+    TEST_ASSERT_FALSE(ws_oven_control_get_profile(&s_oven, WS_PROFILE_ID_SAC305, &out));
+    s_send_profile_cmd(WS_CMD_SELECT_PROFILE, WS_PROFILE_ID_SAC305, 2u);
+    s_expect_rejected(WS_CMD_SELECT_PROFILE, 2u, WS_OVEN_CONTROL_PROFILE_OUT_OF_RANGE);
+    s_send_profile_cmd(WS_CMD_START_RUN, WS_PROFILE_ID_SAC305, 3u);
+    s_expect_rejected(WS_CMD_START_RUN, 3u, WS_OVEN_CONTROL_PROFILE_OUT_OF_RANGE);
+
+    /* The one that still fits works as before. */
+    TEST_ASSERT_TRUE(ws_oven_control_get_profile(&s_oven, WS_PROFILE_ID_SN63PB37, &out));
+    s_start_run(WS_PROFILE_ID_SN63PB37);
+    s_send_abort(4u);
+
+    /* Limits that fit again clear the warning. */
+    s_restart_with_max_target(24000);
+    TEST_ASSERT_EQUAL(WS_HEALTH_HEALTHY, oven->health(&s_oven).state);
+    s_start_run(WS_PROFILE_ID_SAC305);
 }
 
 static void test_status_is_blank_when_idle(void)
@@ -707,6 +773,7 @@ int main(void)
     RUN_TEST(test_waiting_samples_never_block_an_abort);
     RUN_TEST(test_an_old_sample_never_becomes_fresh_again);
     RUN_TEST(test_tighter_limits_retire_the_saved_profile);
+    RUN_TEST(test_a_default_profile_outside_the_limits_is_blocked_with_a_warning);
     RUN_TEST(test_status_is_blank_when_idle);
     RUN_TEST(test_config_validation);
     return UNITY_END();

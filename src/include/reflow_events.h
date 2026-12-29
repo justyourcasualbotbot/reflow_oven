@@ -198,7 +198,8 @@ typedef enum {
     WS_OVEN_CONTROL_BAD_CONFIG,
     WS_OVEN_CONTROL_NOT_RUNNING, /**< The system itself is not started. */
     WS_OVEN_CONTROL_BAD_COMMAND, /**< Payload has the wrong size. */
-    WS_OVEN_CONTROL_PROFILE_INVALID, /**< Unknown, empty, read-only, or outside the limits. */
+    WS_OVEN_CONTROL_PROFILE_INVALID, /**< Unknown, empty, read-only, or a refused save. */
+    WS_OVEN_CONTROL_PROFILE_OUT_OF_RANGE, /**< It exists, but the limits in force rule it out. */
     WS_OVEN_CONTROL_RUN_STATE_CONFLICT, /**< Not possible while a run is (or is not) active. */
     WS_OVEN_CONTROL_SENSOR_NOT_READY, /**< No fresh valid temperature. */
     WS_OVEN_CONTROL_HEAT_NOT_ALLOWED, /**< safety_monitor holds the heater OFF. */

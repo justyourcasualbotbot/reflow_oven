@@ -66,6 +66,9 @@ bool ws_profile_is_valid(const ws_profile_t *profile, const ws_profile_limits_t 
 /** @brief Return a built-in profile, or NULL if @p id is not one. */
 const ws_profile_t *ws_profile_builtin(uint8_t id);
 
+/** @brief True if every built-in profile is inside @p limits. */
+bool ws_profile_builtins_valid(const ws_profile_limits_t *limits);
+
 /**
  * @brief Start a run from the current oven temperature.
  *

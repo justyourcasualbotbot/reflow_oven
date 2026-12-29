@@ -92,6 +92,16 @@ const ws_profile_t *ws_profile_builtin(uint8_t id)
     return NULL;
 }
 
+bool ws_profile_builtins_valid(const ws_profile_limits_t *limits)
+{
+    for (size_t i = 0u; i < sizeof(k_builtin) / sizeof(k_builtin[0]); ++i) {
+        if (!ws_profile_is_valid(&k_builtin[i], limits)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool s_cooling(const ws_profile_engine_t *eng)
 {
     return eng->segment_index >= eng->profile.segment_count;

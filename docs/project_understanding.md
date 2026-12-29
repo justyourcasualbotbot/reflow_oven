@@ -263,5 +263,6 @@ Cross-cutting every phase: role-aware contracts (actor fields + permission seams
   2. **Limits for edited profiles:** target ≤ 250 °C, ramp ≤ 3 °C/s, hold ≤ 10 min per segment, ≤ 8 segments; anything else is `PROFILE_INVALID`.
   3. **Slow oven:** a hold starts once the oven is within 5 °C of the target; 120 s late at any target aborts the run with the heater off.
   4. **End of run:** the heater is off for the whole cool phase and the run completes at 50 °C; after 60 min of cooling it is reported as aborted.
+  5. **Default profile outside the limits (2026-12-30):** it cannot be selected or started (`PROFILE_OUT_OF_RANGE`), and the user gets a warning that a default profile is set outside the allowed range (`oven_control` health is `DEGRADED`). A selection the limits no longer allow is cleared. The other profiles keep working.
 - **KiCad wrapper:** ungoverned spike, **no Python anywhere** (lead decision) — native agent access or a C++ wrapper; flash/debug automation likewise runs through OpenOCD driven from C++. If the wrapper becomes a governed tool it binds `cpp23_tech_spec.md` (delta confirmation).
 - **Phase names:** a profile holds `preheat`, `soak` and `reflow` segments. `cool` is added to every run by the engine and cannot be stored, so no profile can leave it out.
