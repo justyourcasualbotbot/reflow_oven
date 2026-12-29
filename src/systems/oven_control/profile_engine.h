@@ -52,8 +52,13 @@ typedef struct {
     ws_temp_centi_c_t profile_target_centi_c; /**< What that segment's target was before. */
     uint8_t segment_index; /**< Equals profile.segment_count in the cool phase. */
     ws_time_ms_t run_start_ms;
-    ws_time_ms_t segment_start_ms;
+    ws_time_ms_t
+        segment_start_ms; /**< When the current ramp began; an override starts a new one. */
     ws_time_ms_t hold_start_ms;
+    uint32_t hold_done_ms; /**< Hold time from before an override; it is not repeated. */
+    /* An override must not buy unlimited time, so the segment as a whole has a limit too. */
+    ws_time_ms_t segment_entered_ms;
+    uint32_t segment_budget_ms;
     uint32_t ramp_ms; /**< How long the current ramp should take. */
     ws_temp_centi_c_t ramp_from_centi_c;
     ws_temp_centi_c_t setpoint_centi_c;
@@ -90,8 +95,14 @@ ws_profile_step_t ws_profile_engine_step(ws_profile_engine_t *eng, ws_temp_centi
 /**
  * @brief Give the current heating segment another target, until the segment ends.
  *
- * The setpoint ramps there from @p temp_centi_c at the segment's own rate, and then its hold
- * starts again. The time limit for arriving starts again too. The caller's profile never changes.
+ * The setpoint ramps there from @p temp_centi_c at the segment's own rate, and then the rest of its
+ * hold follows. An oven that is already that hot has arrived, so a segment without a hold ends at
+ * once. The caller's profile never changes.
+ *
+ * However often it is used, the segment lasts no longer than one ramp to the highest allowed
+ * target, plus the usual lateness and the hold. After that it ends if the oven has arrived;
+ * otherwise the run ends as TOO_SLOW.
+ *
  * Fails with RUN_STATE_CONFLICT outside a heating segment, or VALUE_OUT_OF_RANGE.
  */
 ws_oven_control_error_t ws_profile_engine_override(ws_profile_engine_t *eng,

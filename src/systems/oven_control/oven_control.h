@@ -23,17 +23,17 @@
  * can start: in it an admin may change the PID gains, but not the window (lead decision,
  * 2026-12-30). The role is what the sender claims until sign-in exists (P6).
  *
- * When safety_monitor announces stricter limits, the profile limits follow at a fixed margin, and
- * profiles that no longer fit are blocked as described above.
+ * It reads the safety limits in every step. When they change, the profile limits follow at a fixed
+ * margin, and profiles that no longer fit are blocked as described above.
  *
  * A run ends by itself as soon as safety_monitor stops allowing heat. It never resumes: after a
  * fault is cleared, someone has to send StartRun again. One gap: if step() is not called while a
  * fault is raised, cleared by an operator, and followed by a full queue of newer events, the fault
  * goes unseen and the run continues. The single main loop cannot get there; separate tasks could.
  *
- * Apart from the bus, nothing here is locked: call every function, and heat_allowed(), from one
- * context. Before the systems become separate RTOS tasks, status, profile reads and heat_allowed()
- * need a lock or a bus message.
+ * Apart from the bus, nothing here is locked: call every function, and the injected callbacks, from
+ * one context. Before the systems become separate RTOS tasks, status, profile reads,
+ * heat_allowed() and safety_limits() need a lock or a bus message.
  */
 #ifndef WS_OVEN_CONTROL_H
 #define WS_OVEN_CONTROL_H
@@ -53,6 +53,9 @@ extern "C" {
 
 /** @brief Is the heater allowed right now? Wire to ws_safety_monitor_is_output_allowed(). */
 typedef bool (*ws_oven_heat_allowed_fn_t)(void *ctx);
+
+/** @brief The safety limits in force. Wire to ws_safety_monitor_limits(). */
+typedef ws_safety_limits_t (*ws_oven_safety_limits_fn_t)(void *ctx);
 
 typedef enum {
     WS_OVEN_HEATER_OK = 0,
@@ -76,6 +79,8 @@ typedef struct {
     uint64_t (*now_us)(void);
     ws_oven_heat_allowed_fn_t heat_allowed; /**< Required. */
     void *heat_allowed_ctx;
+    ws_oven_safety_limits_fn_t safety_limits; /**< Required. */
+    void *safety_limits_ctx;
     uint32_t sample_timeout_ms; /**< A temperature this old is no longer trusted. */
     ws_profile_limits_t limits; /**< The widest; stricter safety limits narrow them. */
     ws_temp_centi_c_t temp_margin_centi_c; /**< Kept between a profile target and the F4 trip. */
@@ -129,6 +134,7 @@ typedef struct {
     ws_queue_storage_t evt_storage;
     ws_queue_t evt_queue;
 
+    ws_safety_limits_t safety; /**< The safety limits that `limits` was worked out from. */
     ws_profile_limits_t limits; /**< In force: cfg.limits, narrowed by the safety limits. */
     uint32_t sample_timeout_ms; /**< In force. */
     ws_pid_gains_t gains; /**< In force. */

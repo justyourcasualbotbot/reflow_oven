@@ -265,7 +265,7 @@ Cross-cutting every phase: role-aware contracts (actor fields + permission seams
   4. **End of run:** the heater is off for the whole cool phase and the run completes at 50 °C; after 60 min of cooling it is reported as aborted.
   5. **Default profile outside the limits (2026-12-30):** it cannot be selected or started (`PROFILE_OUT_OF_RANGE`), and the user gets a warning that a default profile is set outside the allowed range (`oven_control` health is `DEGRADED`). A selection the limits no longer allow is cleared. The other profiles keep working.
 - **2026-12-30 Control Decisions (RATIFIED by Lead, `P3.S2.T2`):**
-  1. **Override:** changes the target of the current heating segment only. The next segment uses its own target again, and all time limits still apply.
+  1. **Override:** changes the target of the current heating segment only. The next segment uses its own target again, and all time limits still apply: however often it is used, a segment lasts no longer than one ramp to the highest allowed target plus the 120 s of lateness and its hold. An override to a temperature the oven already has ends a segment without a hold at once.
   2. **Safety limits:** a user may only make them stricter than the build (280 °C, 240 °C/min, 1 s). Profile limits follow at today's distance (30 °C, 1 °C/s), so a profile that no longer fits is blocked with the warning. Strictest accepted values, chosen by the agent to keep the oven usable: 150 °C, 120 °C/min, 0.5 s.
   3. **Calibration offset:** within ±10 °C.
   4. **Settings during a run:** refused. Exception: in a tuning run, which only an admin can start, an admin may change the PID gains.

@@ -133,7 +133,8 @@ static bool s_parse_args(int argc, char **argv, uint8_t *profile, plan_t *plan)
         } else if (strncmp(argv[i], "override=", 9u) == 0 && colon != NULL) {
             char *end = NULL;
             plan->override_s = strtol(argv[i] + 9, &end, 10);
-            if (end != colon || !s_parse(colon, ":", &plan->override_c)) {
+            if (end == argv[i] + 9 || end != colon || plan->override_s < 0 ||
+                !s_parse(colon, ":", &plan->override_c)) {
                 return false;
             }
         } else if (!s_parse(argv[i], "button=", &plan->button_s) &&

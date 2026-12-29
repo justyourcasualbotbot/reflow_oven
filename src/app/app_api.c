@@ -132,6 +132,11 @@ static bool s_heat_allowed(void *ctx)
     return ws_safety_monitor_is_output_allowed((const ws_safety_monitor_t *)ctx);
 }
 
+static ws_safety_limits_t s_safety_limits(void *ctx)
+{
+    return ws_safety_monitor_limits((const ws_safety_monitor_t *)ctx);
+}
+
 static bool s_run_active(void *ctx)
 {
     return ws_oven_control_status((const ws_oven_control_t *)ctx).run_active;
@@ -409,6 +414,8 @@ ws_app_error_t ws_app_start(void)
         .now_us = ws_board_time_us,
         .heat_allowed = s_heat_allowed,
         .heat_allowed_ctx = &s_safety_monitor,
+        .safety_limits = s_safety_limits,
+        .safety_limits_ctx = &s_safety_monitor,
         .sample_timeout_ms = WS_CFG_SAFETY_STALE_TIMEOUT_MS,
         .limits = {
             .max_target_centi_c = WS_CFG_PROFILE_MAX_TARGET_CENTI_C,

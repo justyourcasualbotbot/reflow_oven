@@ -4,7 +4,8 @@
  *
  * Implements ws_isystem_t, runs at 100 ms cadence, filters valid MAX31855
  * readings into °C x 100, classifies sensor/SPI faults, owns its 8 x 16 B
- * DropOldest inbound queue, and publishes TemperatureSampled on ws-bus.
+ * DropOldest inbound queue, and publishes TemperatureSampled on ws-bus. Answers SetTempCalOffset
+ * with TempCalChanged or CommandRejected.
  *
  * Physically HAL-free: sensor reads enter through the injected ws_temp_reader_fn_t
  * callback (ws_temp_read_max31855 in the application, or a scripted one in host tests).

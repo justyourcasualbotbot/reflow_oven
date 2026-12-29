@@ -1115,6 +1115,18 @@ static void test_stricter_limits_really_trip_earlier(void)
     TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
 }
 
+/* The oven is already hotter than the new limit: trip now, not with the next sample. */
+static void test_a_lower_limit_is_checked_at_once(void)
+{
+    s_start_with_adjustable_limits();
+    s_pub_sample(20000, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+    s_accept_limits(&k_floor); /* 150 C */
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_output_allowed(&s_safety));
+}
+
 /* A new configuration brings the built-in limits back, and stays the ceiling. */
 static void test_a_new_configuration_undoes_the_limits(void)
 {
@@ -1165,6 +1177,7 @@ int main(void)
     RUN_TEST(test_plausibility_config_validation);
     RUN_TEST(test_limits_can_only_get_stricter_than_the_build);
     RUN_TEST(test_stricter_limits_really_trip_earlier);
+    RUN_TEST(test_a_lower_limit_is_checked_at_once);
     RUN_TEST(test_a_new_configuration_undoes_the_limits);
     return UNITY_END();
 }

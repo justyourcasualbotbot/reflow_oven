@@ -313,7 +313,7 @@ static void test_an_override_lasts_for_one_segment(void)
     (void)s_step(9900, 75000u); /* arrived: holding at 100 C */
     TEST_ASSERT_TRUE(s_eng.holding);
 
-    /* 110 C from the measured 99 C at 1 C/s: 11 s, then the 20 s hold starts again. */
+    /* 110 C from the measured 99 C at 1 C/s: 11 s, then the 15 s that are left of the hold. */
     TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(11000, 9900, 80000u));
     TEST_ASSERT_TRUE(s_eng.overridden);
     TEST_ASSERT_EQUAL_INT32(11000, ws_profile_engine_target(&s_eng));
@@ -321,8 +321,8 @@ static void test_an_override_lasts_for_one_segment(void)
     (void)s_step(10000, 85000u);
     TEST_ASSERT_EQUAL_INT32(10400, s_eng.setpoint_centi_c);
     (void)s_step(11000, 91000u);
-    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_NONE, s_step(11000, 91000u + 19999u));
-    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_SEGMENT_CHANGED, s_step(11000, 111000u));
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_NONE, s_step(11000, 91000u + 14999u));
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_SEGMENT_CHANGED, s_step(11000, 106000u));
 
     /* The next segment uses its own target, and the caller's profile never changed. */
     TEST_ASSERT_FALSE(s_eng.overridden);
@@ -342,6 +342,86 @@ static void test_clearing_an_override_restores_the_profile(void)
     TEST_ASSERT_EQUAL_INT32(10000, ws_profile_engine_target(&s_eng));
     (void)s_step(6000, 35000u);
     TEST_ASSERT_EQUAL_INT32(6000, s_eng.setpoint_centi_c);
+}
+
+/** Override once per second, alternating, on an oven stuck at @p temp. Returns the end time. */
+static uint32_t s_override_until_it_ends(ws_temp_centi_c_t a, ws_temp_centi_c_t b,
+                                         ws_temp_centi_c_t temp, ws_profile_step_t expected)
+{
+    s_start(&k_two_step, 2500, 0u);
+    for (uint32_t t = 1000u; t < 3600000u; t += 1000u) {
+        const ws_profile_step_t step = s_step(temp, t);
+        if (step != WS_PROFILE_STEP_NONE) {
+            TEST_ASSERT_EQUAL(expected, step);
+            return t;
+        }
+        TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(((t / 1000u) % 2u) ? a : b, temp, t));
+    }
+    TEST_FAIL_MESSAGE("overrides kept the segment alive for an hour");
+    return 0u;
+}
+
+static void test_overrides_cannot_extend_a_segment_forever(void)
+{
+    /* Cold oven: 225 s for a ramp to 250 C, 120 s of lateness, and the 20 s hold. */
+    TEST_ASSERT_EQUAL_UINT32(
+        365000u, s_override_until_it_ends(15000, 15000, 3000, WS_PROFILE_STEP_TOO_SLOW));
+    TEST_ASSERT_EQUAL_UINT32(
+        365000u, s_override_until_it_ends(25000, 10000, 3000, WS_PROFILE_STEP_TOO_SLOW));
+
+    /* Oven at the target: the hold cannot be stretched any further either. */
+    TEST_ASSERT_EQUAL_UINT32(
+        365000u, s_override_until_it_ends(10000, 10050, 10000, WS_PROFILE_STEP_SEGMENT_CHANGED));
+}
+
+/* The segment limit also counts when the newest override is only a few seconds late. */
+static void test_the_segment_limit_beats_a_fresh_override(void)
+{
+    s_start(&k_two_step, 2500, 0u);
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(25000, 5000, 1000u));
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(5600, 5000, 350000u)); /* a 6 s ramp */
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_NONE, s_step(5000, 364900u));
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_TOO_SLOW, s_step(5000, 365000u));
+}
+
+/* Hold time from before an override belongs to its own segment only. */
+static void test_the_next_segment_holds_in_full(void)
+{
+    ws_profile_t p = k_two_step;
+    p.segments[1].hold_s = 20u;
+    s_start(&p, 10000, 0u);
+    (void)s_step(10000, 0u);
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(10000, 10000, 15000u));
+    (void)s_step(10000, 15000u);
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_SEGMENT_CHANGED, s_step(10000, 20000u));
+    (void)s_step(12000, 60000u);
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_NONE, s_step(12000, 79999u));
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_SEGMENT_CHANGED, s_step(12000, 80000u));
+}
+
+/* Clearing in a loop is no way around it either. */
+static void test_clearing_does_not_reset_the_time_limit(void)
+{
+    s_start(&k_two_step, 2500, 0u);
+    for (uint32_t t = 1000u; t < 365000u; t += 1000u) {
+        TEST_ASSERT_EQUAL(WS_PROFILE_STEP_NONE, s_step(3000, t));
+        TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(15000, 3000, t));
+        TEST_ASSERT_TRUE(WS_OK(ws_profile_engine_clear_override(&s_eng, 3000, t)));
+    }
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_TOO_SLOW, s_step(3000, 365000u));
+}
+
+/* A ramp from below the oven would just switch the heat off until the setpoint catches up. */
+static void test_a_segment_never_ramps_from_below_the_oven(void)
+{
+    s_start(&k_two_step, 2500, 0u);
+    (void)s_step(9400, 70000u);
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(8000, 9400, 70000u));
+    (void)s_step(9400, 70100u);
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_SEGMENT_CHANGED, s_step(9400, 90100u));
+    TEST_ASSERT_EQUAL_INT32(9400, s_eng.setpoint_centi_c); /* not 80 C */
+    (void)s_step(9400, 90100u + 20000u);
+    TEST_ASSERT_EQUAL_INT32(10400, s_eng.setpoint_centi_c);
 }
 
 static void test_an_override_stays_inside_the_limits(void)
@@ -387,6 +467,11 @@ int main(void)
     RUN_TEST(test_builtin_profiles);
     RUN_TEST(test_an_override_lasts_for_one_segment);
     RUN_TEST(test_clearing_an_override_restores_the_profile);
+    RUN_TEST(test_overrides_cannot_extend_a_segment_forever);
+    RUN_TEST(test_the_segment_limit_beats_a_fresh_override);
+    RUN_TEST(test_the_next_segment_holds_in_full);
+    RUN_TEST(test_clearing_does_not_reset_the_time_limit);
+    RUN_TEST(test_a_segment_never_ramps_from_below_the_oven);
     RUN_TEST(test_an_override_stays_inside_the_limits);
     return UNITY_END();
 }

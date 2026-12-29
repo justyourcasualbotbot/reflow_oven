@@ -107,25 +107,57 @@ static bool s_cooling(const ws_profile_engine_t *eng)
     return eng->segment_index >= eng->profile.segment_count;
 }
 
+static uint32_t s_ramp_ms(ws_temp_centi_c_t from_centi_c, ws_temp_centi_c_t to_centi_c,
+                          uint16_t ramp_centi_c_per_s)
+{
+    const int64_t climb = (int64_t)to_centi_c - (int64_t)from_centi_c;
+    return (climb > 0) ? (uint32_t)((climb * INT64_C(1000)) / (int64_t)ramp_centi_c_per_s) : 0u;
+}
+
+/** Ramp to the target of the current segment, starting now. */
+static void s_start_ramp(ws_profile_engine_t *eng, ws_temp_centi_c_t from_centi_c,
+                         ws_time_ms_t now_ms)
+{
+    const ws_profile_segment_t *seg = &eng->profile.segments[eng->segment_index];
+    eng->segment_start_ms = now_ms;
+    eng->holding = false;
+    /* Already hotter than the target (restart in a warm oven): there is nothing to ramp. */
+    eng->ramp_from_centi_c =
+        (from_centi_c < seg->target_centi_c) ? from_centi_c : seg->target_centi_c;
+    eng->ramp_ms = s_ramp_ms(eng->ramp_from_centi_c, seg->target_centi_c, seg->ramp_centi_c_per_s);
+    eng->setpoint_centi_c = eng->ramp_from_centi_c;
+}
+
 static void s_enter_segment(ws_profile_engine_t *eng, uint8_t index, ws_temp_centi_c_t from_centi_c,
                             ws_time_ms_t now_ms)
 {
     eng->segment_index = index;
-    eng->segment_start_ms = now_ms;
-    eng->holding = false;
     eng->overridden = false;
-    eng->ramp_ms = 0u;
+    eng->hold_done_ms = 0u;
+    eng->segment_entered_ms = now_ms;
     if (s_cooling(eng)) {
+        eng->segment_start_ms = now_ms;
+        eng->holding = false;
+        eng->ramp_ms = 0u;
         eng->setpoint_centi_c = eng->limits.cool_done_centi_c;
         return;
     }
     const ws_profile_segment_t *seg = &eng->profile.segments[index];
-    /* Already hotter than the target (restart in a warm oven): there is nothing to ramp. */
-    eng->ramp_from_centi_c =
-        (from_centi_c < seg->target_centi_c) ? from_centi_c : seg->target_centi_c;
-    const int64_t climb = (int64_t)seg->target_centi_c - (int64_t)eng->ramp_from_centi_c;
-    eng->ramp_ms = (uint32_t)((climb * INT64_C(1000)) / (int64_t)seg->ramp_centi_c_per_s);
-    eng->setpoint_centi_c = eng->ramp_from_centi_c;
+    eng->segment_budget_ms =
+        s_ramp_ms(from_centi_c, eng->limits.max_target_centi_c, seg->ramp_centi_c_per_s) +
+        eng->limits.arrive_timeout_ms + ((uint32_t)seg->hold_s * 1000u);
+    s_start_ramp(eng, from_centi_c, now_ms);
+}
+
+/** Aim the current segment at another target without giving it a fresh start. */
+static void s_retarget(ws_profile_engine_t *eng, ws_temp_centi_c_t target_centi_c,
+                       ws_temp_centi_c_t temp_centi_c, ws_time_ms_t now_ms)
+{
+    if (eng->holding) {
+        eng->hold_done_ms += (uint32_t)(now_ms - eng->hold_start_ms);
+    }
+    eng->profile.segments[eng->segment_index].target_centi_c = target_centi_c;
+    s_start_ramp(eng, temp_centi_c, now_ms);
 }
 
 ws_oven_control_error_t ws_profile_engine_start(ws_profile_engine_t *eng,
@@ -183,9 +215,11 @@ ws_profile_step_t ws_profile_engine_step(ws_profile_engine_t *eng, ws_temp_centi
     }
 
     const ws_profile_segment_t *seg = &eng->profile.segments[eng->segment_index];
+    /* Only overrides can get here: each part of a normal segment ends within its own limit. */
+    const bool out_of_time = (uint32_t)(now_ms - eng->segment_entered_ms) >= eng->segment_budget_ms;
     if (!eng->holding) {
         const uint32_t elapsed_ms = (uint32_t)(now_ms - eng->segment_start_ms);
-        if (elapsed_ms < eng->ramp_ms) {
+        if (elapsed_ms < eng->ramp_ms && !out_of_time) {
             const int64_t climbed =
                 ((int64_t)elapsed_ms * (int64_t)seg->ramp_centi_c_per_s) / INT64_C(1000);
             eng->setpoint_centi_c = (ws_temp_centi_c_t)(eng->ramp_from_centi_c + climbed);
@@ -193,7 +227,7 @@ ws_profile_step_t ws_profile_engine_step(ws_profile_engine_t *eng, ws_temp_centi
         }
         eng->setpoint_centi_c = seg->target_centi_c;
         if (temp_centi_c < seg->target_centi_c - eng->limits.arrive_tol_centi_c) {
-            if (elapsed_ms - eng->ramp_ms >= eng->limits.arrive_timeout_ms) {
+            if (elapsed_ms - eng->ramp_ms >= eng->limits.arrive_timeout_ms || out_of_time) {
                 eng->active = false;
                 return WS_PROFILE_STEP_TOO_SLOW;
             }
@@ -202,10 +236,14 @@ ws_profile_step_t ws_profile_engine_step(ws_profile_engine_t *eng, ws_temp_centi
         eng->holding = true;
         eng->hold_start_ms = now_ms;
     }
-    if ((uint32_t)(now_ms - eng->hold_start_ms) < (uint32_t)seg->hold_s * 1000u) {
+    const uint32_t held_ms = eng->hold_done_ms + (uint32_t)(now_ms - eng->hold_start_ms);
+    if (held_ms < (uint32_t)seg->hold_s * 1000u && !out_of_time) {
         return WS_PROFILE_STEP_NONE;
     }
-    s_enter_segment(eng, (uint8_t)(eng->segment_index + 1u), seg->target_centi_c, now_ms);
+    /* Never ramp from below the oven: that would only switch the heat off for a while. */
+    const ws_temp_centi_c_t from =
+        (temp_centi_c > seg->target_centi_c) ? temp_centi_c : seg->target_centi_c;
+    s_enter_segment(eng, (uint8_t)(eng->segment_index + 1u), from, now_ms);
     return WS_PROFILE_STEP_SEGMENT_CHANGED;
 }
 
@@ -229,13 +267,11 @@ ws_oven_control_error_t ws_profile_engine_override(ws_profile_engine_t *eng,
                       WS_SEVERITY_RECOVERABLE, "override target is outside the limits",
                       "profile_engine.override");
     }
-    ws_profile_segment_t *seg = &eng->profile.segments[eng->segment_index];
-    const ws_temp_centi_c_t original =
-        eng->overridden ? eng->profile_target_centi_c : seg->target_centi_c;
-    seg->target_centi_c = target_centi_c;
-    s_enter_segment(eng, eng->segment_index, temp_centi_c, now_ms);
-    eng->overridden = true;
-    eng->profile_target_centi_c = original;
+    if (!eng->overridden) {
+        eng->profile_target_centi_c = ws_profile_engine_target(eng);
+        eng->overridden = true;
+    }
+    s_retarget(eng, target_centi_c, temp_centi_c, now_ms);
     return WS_ERR_OK(ws_oven_control_error_t);
 }
 
@@ -246,8 +282,8 @@ ws_oven_control_error_t ws_profile_engine_clear_override(ws_profile_engine_t *en
     if (!ws_profile_engine_wants_heat(eng) || !eng->overridden) {
         return s_no_heating_segment("profile_engine.clear_override");
     }
-    eng->profile.segments[eng->segment_index].target_centi_c = eng->profile_target_centi_c;
-    s_enter_segment(eng, eng->segment_index, temp_centi_c, now_ms);
+    s_retarget(eng, eng->profile_target_centi_c, temp_centi_c, now_ms);
+    eng->overridden = false;
     return WS_ERR_OK(ws_oven_control_error_t);
 }
 

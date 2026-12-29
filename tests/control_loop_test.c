@@ -232,6 +232,8 @@ static void test_the_button_ends_a_run(void)
     s_turn();
     s_expect_abort(WS_ABORT_REQUESTED, WS_FAULT_NONE);
 
+    TEST_ASSERT_EQUAL_UINT32(0u, s_sim.ssr_on_ms);
+
     /* Released: pressing it earlier has no effect on the next run. */
     app_on_oven_press_button(false);
     s_turn();
@@ -341,7 +343,7 @@ static void test_a_stalled_loop_loses_the_heater(void)
     TEST_ASSERT_EQUAL_UINT32(0u, s_sim.ssr_on_ms);
     s_turn(); /* and when the loop comes back, the run is over */
     TEST_ASSERT_FALSE(s_status().run_active);
-    TEST_ASSERT_TRUE(s_fault(WS_FAULT_SENSOR_STALE) || s_fault(WS_FAULT_OUTPUT_TIMEOUT));
+    TEST_ASSERT_TRUE(s_fault(WS_FAULT_OUTPUT_TIMEOUT));
 }
 
 static void test_settings_wait_until_the_run_is_over(void)

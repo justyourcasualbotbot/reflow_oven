@@ -21,7 +21,6 @@ static const char *const k_system_version = "0.1.0";
 static const char *const k_subscribed_events[] = {
     WS_EVT_TEMPERATURE_SAMPLED,
     WS_EVT_FAULT_RAISED,
-    WS_EVT_SAFETY_LIMITS_CHANGED,
 };
 
 static const char *const k_commands[] = {
@@ -120,6 +119,40 @@ static void s_report_ready(ws_oven_control_t *sys, ws_time_ms_t now_ms)
     s_update_health(sys, builtins_ok ? WS_HEALTH_HEALTHY : WS_HEALTH_DEGRADED,
                     builtins_ok ? "ready" : "a default profile is set outside the allowed range",
                     now_ms);
+}
+
+/** An active run keeps the profile limits it started with; the trips themselves apply at once. */
+static void s_apply_safety_limits(ws_oven_control_t *sys, const ws_safety_limits_t *safety)
+{
+    const ws_oven_control_cfg_t *cfg = &sys->cfg;
+    const int64_t max_target =
+        (int64_t)safety->max_temp_centi_c - (int64_t)cfg->temp_margin_centi_c;
+    const int64_t max_ramp = ((int64_t)safety->max_runaway_slope_centi_c_per_min / 60) -
+                             (int64_t)cfg->ramp_margin_centi_c_per_s;
+    sys->limits = cfg->limits;
+    /* Too strict for any profile leaves limits that no profile passes, which is what we want. */
+    if (max_target < (int64_t)sys->limits.max_target_centi_c) {
+        sys->limits.max_target_centi_c = (max_target > 0) ? (ws_temp_centi_c_t)max_target : 0;
+    }
+    if (max_ramp < (int64_t)sys->limits.max_ramp_centi_c_per_s) {
+        sys->limits.max_ramp_centi_c_per_s = (max_ramp > 0) ? (uint16_t)max_ramp : (uint16_t)0u;
+    }
+    sys->sample_timeout_ms = (safety->sensor_stale_timeout_ms < cfg->sample_timeout_ms)
+                                 ? safety->sensor_stale_timeout_ms
+                                 : cfg->sample_timeout_ms;
+    sys->safety = *safety;
+    s_drop_unusable_selection(sys);
+}
+
+static void s_follow_safety_limits(ws_oven_control_t *sys, ws_time_ms_t now_ms)
+{
+    const ws_safety_limits_t now = sys->cfg.safety_limits(sys->cfg.safety_limits_ctx);
+    if (now.max_temp_centi_c != sys->safety.max_temp_centi_c ||
+        now.max_runaway_slope_centi_c_per_min != sys->safety.max_runaway_slope_centi_c_per_min ||
+        now.sensor_stale_timeout_ms != sys->safety.sensor_stale_timeout_ms) {
+        s_apply_safety_limits(sys, &now);
+        s_report_ready(sys, now_ms);
+    }
 }
 
 /* ---------------------------------------------------------------------------
@@ -427,30 +460,6 @@ static void s_handle_settings(ws_oven_control_t *sys, const ws_msg_header_t *hdr
               (uint16_t)sizeof(msg));
 }
 
-/** An active run keeps the profile limits it started with; the trips themselves apply at once. */
-static void s_handle_safety_limits(ws_oven_control_t *sys, const ws_safety_limits_t *safety,
-                                   ws_time_ms_t now_ms)
-{
-    const ws_oven_control_cfg_t *cfg = &sys->cfg;
-    const int64_t max_target =
-        (int64_t)safety->max_temp_centi_c - (int64_t)cfg->temp_margin_centi_c;
-    const int64_t max_ramp = ((int64_t)safety->max_runaway_slope_centi_c_per_min / 60) -
-                             (int64_t)cfg->ramp_margin_centi_c_per_s;
-    sys->limits = cfg->limits;
-    /* Too strict for any profile leaves limits that no profile passes, which is what we want. */
-    if (max_target < (int64_t)sys->limits.max_target_centi_c) {
-        sys->limits.max_target_centi_c = (max_target > 0) ? (ws_temp_centi_c_t)max_target : 0;
-    }
-    if (max_ramp < (int64_t)sys->limits.max_ramp_centi_c_per_s) {
-        sys->limits.max_ramp_centi_c_per_s = (max_ramp > 0) ? (uint16_t)max_ramp : (uint16_t)0u;
-    }
-    sys->sample_timeout_ms = (safety->sensor_stale_timeout_ms < cfg->sample_timeout_ms)
-                                 ? safety->sensor_stale_timeout_ms
-                                 : cfg->sample_timeout_ms;
-    s_drop_unusable_selection(sys);
-    s_report_ready(sys, now_ms);
-}
-
 static void s_handle_sample(ws_oven_control_t *sys, const ws_temp_sample_msg_t *msg)
 {
     sys->temp_valid = (msg->validity == (uint8_t)WS_TEMP_VALID);
@@ -525,11 +534,6 @@ static void s_handle_event(ws_oven_control_t *sys, const ws_msg_header_t *hdr, c
         if (s_decode(&msg, sizeof(msg), buf, len) && sys->engine.active) {
             s_abort_run(sys, WS_ABORT_SAFETY, msg.fault_code, k_system_actor, 0u, now_ms);
         }
-    } else if (strcmp(hdr->type, WS_EVT_SAFETY_LIMITS_CHANGED) == 0) {
-        ws_safety_limits_changed_msg_t msg = { 0 };
-        if (s_decode(&msg, sizeof(msg), buf, len)) {
-            s_handle_safety_limits(sys, &msg.limits, now_ms);
-        }
     }
 }
 
@@ -555,12 +559,12 @@ static void s_drain(ws_oven_control_t *sys, ws_queue_t *queue,
 static bool s_cfg_valid(const ws_oven_control_cfg_t *cfg)
 {
     return cfg != NULL && cfg->bus != NULL && cfg->now_us != NULL && cfg->heat_allowed != NULL &&
-           cfg->sample_timeout_ms != 0u && ws_profile_limits_valid(&cfg->limits) &&
-           cfg->temp_margin_centi_c >= 0 && cfg->heater.set_duty != NULL &&
-           cfg->heater.off != NULL && cfg->heater.set_window != NULL &&
-           cfg->control_period_ms != 0u && ws_pid_gains_valid(&cfg->gains) &&
-           cfg->window_min_ms != 0u && cfg->window_ms >= cfg->window_min_ms &&
-           cfg->window_ms <= cfg->window_max_ms;
+           cfg->safety_limits != NULL && cfg->sample_timeout_ms != 0u &&
+           ws_profile_limits_valid(&cfg->limits) && cfg->temp_margin_centi_c >= 0 &&
+           cfg->heater.set_duty != NULL && cfg->heater.off != NULL &&
+           cfg->heater.set_window != NULL && cfg->control_period_ms != 0u &&
+           ws_pid_gains_valid(&cfg->gains) && cfg->window_min_ms != 0u &&
+           cfg->window_ms >= cfg->window_min_ms && cfg->window_ms <= cfg->window_max_ms;
 }
 
 static ws_system_error_t s_init_failed(ws_oven_control_t *sys, const char *message)
@@ -649,6 +653,8 @@ static ws_system_error_t s_sys_start(void *self)
     sys->temp_valid = false;
     sys->running = true;
     s_heater_off(sys, s_now_ms(sys));
+    const ws_safety_limits_t safety = sys->cfg.safety_limits(sys->cfg.safety_limits_ctx);
+    s_apply_safety_limits(sys, &safety); /* they may have changed while this system was stopped */
     s_report_ready(sys, s_now_ms(sys));
     return WS_ERR_OK(ws_system_error_t);
 }
@@ -750,6 +756,7 @@ ws_oven_control_error_t ws_oven_control_step(ws_oven_control_t *sys)
     /* Events first, so a command is judged on the newest temperature and an old fault cannot end a
      * run that starts in this step. */
     s_drain(sys, &sys->evt_queue, s_handle_event, now_ms);
+    s_follow_safety_limits(sys, now_ms);
     sys->temp_valid = s_temp_fresh(sys, now_ms); /* once stale, only a new sample helps */
     s_drain(sys, &sys->cmd_queue, s_handle_command, now_ms);
     s_advance_run(sys, now_ms);

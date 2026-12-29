@@ -3,8 +3,8 @@
  * @brief Independent safety watchdog system implementation (P2.S3.T1 / P2.S3.T2).
  *
  * Physically HAL-free. Subscribes to TemperatureSampled and HeaterWindowUpdated,
- * registers single-handler ClearFault / ResetFault commands on its 8 x 32 B
- * DropOldest inbound queue, enforces F1-F5, F15 and F16, and forces heater
+ * registers single-handler ClearFault / ResetFault / SetSafetyLimits commands on its
+ * 8 x 32 B DropOldest inbound queue, enforces F1-F5, F15 and F16, and forces heater
  * output OFF via its injected actuator callback.
  */
 #include <limits.h>
@@ -309,6 +309,10 @@ static void s_handle_set_limits(ws_safety_monitor_t *sys, const ws_msg_header_t 
         .event_time_ms = now_ms,
     };
     s_answer(sys, WS_EVT_SAFETY_LIMITS_CHANGED, hdr->correlation_id, &msg, (uint16_t)sizeof(msg));
+    /* F4 at once, instead of with the next sample. */
+    if (sys->sensor_currently_valid && sys->last_valid_temp_centi_c > sys->cfg.max_temp_centi_c) {
+        s_raise_fault(sys, WS_FAULT_OVERTEMP, false, sys->last_valid_temp_centi_c, now_ms);
+    }
 }
 
 /** F3: temperature climbs faster than the limit while the heater is commanded ON. */

@@ -84,6 +84,19 @@ static bool s_set_window(void *ctx, uint32_t window_ms)
     return !s_heater.refuse_window;
 }
 
+static const ws_safety_limits_t k_built_in_limits = {
+    .max_temp_centi_c = WS_CFG_SAFETY_MAX_TEMP_CENTI_C,
+    .max_runaway_slope_centi_c_per_min = WS_CFG_SAFETY_RUNAWAY_CENTI_C_PER_MIN,
+    .sensor_stale_timeout_ms = WS_CFG_SAFETY_STALE_TIMEOUT_MS,
+};
+static ws_safety_limits_t s_limits;
+
+static ws_safety_limits_t s_get_limits(void *ctx)
+{
+    TEST_ASSERT_EQUAL_PTR(&s_limits, ctx);
+    return s_limits;
+}
+
 static const ws_bus_cfg_t k_bus_cfg = { .max_subscribers = 5u, .now_us = s_now_us };
 
 static const ws_safety_cfg_t k_safety_cfg = {
@@ -108,6 +121,8 @@ static const ws_oven_control_cfg_t k_cfg = {
     .now_us = s_now_us,
     .heat_allowed = s_heat_allowed,
     .heat_allowed_ctx = &s_safety,
+    .safety_limits = s_get_limits,
+    .safety_limits_ctx = &s_limits,
     .sample_timeout_ms = WS_CFG_SAFETY_STALE_TIMEOUT_MS,
     .limits = {
         .max_target_centi_c = WS_CFG_PROFILE_MAX_TARGET_CENTI_C,
@@ -293,6 +308,7 @@ void setUp(void)
     };
     s_sim_us = UINT64_C(5000000);
     s_temp = 2500;
+    s_limits = k_built_in_limits;
     s_heater.enabled = true; /* start ON to prove that starting the system switches it off */
     s_heater.duty = 1000u;
     s_heater.duty_calls = 0u;
@@ -1107,26 +1123,40 @@ static void test_settings_during_a_run_need_an_admin_tuning_run(void)
                            WS_ROLE_ADMIN);
 }
 
-static void s_announce_limits(ws_temp_centi_c_t max_temp, ws_temp_centi_c_t slope, uint32_t stale)
+static void s_change_limits(ws_temp_centi_c_t max_temp, ws_temp_centi_c_t slope, uint32_t stale)
 {
-    const ws_safety_limits_changed_msg_t msg = {
-        .limits = { .max_temp_centi_c = max_temp,
-                    .max_runaway_slope_centi_c_per_min = slope,
-                    .sensor_stale_timeout_ms = stale },
-    };
-    TEST_ASSERT_TRUE(WS_OK(s_publish(WS_EVT_SAFETY_LIMITS_CHANGED, 0u, &msg, sizeof(msg))));
+    s_limits = (ws_safety_limits_t){ .max_temp_centi_c = max_temp,
+                                     .max_runaway_slope_centi_c_per_min = slope,
+                                     .sensor_stale_timeout_ms = stale };
     s_step();
+}
+
+/* Changed while oven_control was stopped, or before it was set up again: it must still notice. */
+static void test_safety_limits_apply_after_a_restart(void)
+{
+    const ws_isystem_t *oven = ws_oven_control_vtable();
+    TEST_ASSERT_TRUE(WS_OK(oven->stop(&s_oven)));
+    s_limits.max_temp_centi_c = 26000;
+    TEST_ASSERT_TRUE(WS_OK(oven->start(&s_oven)));
+    TEST_ASSERT_EQUAL(WS_HEALTH_DEGRADED, oven->health(&s_oven).state);
+    s_send_profile_cmd(WS_CMD_START_RUN, WS_PROFILE_ID_SAC305, 1u);
+    s_expect_rejected(WS_CMD_START_RUN, 1u, WS_OVEN_CONTROL_PROFILE_OUT_OF_RANGE);
+
+    TEST_ASSERT_TRUE(WS_OK(oven->stop(&s_oven)));
+    TEST_ASSERT_TRUE(WS_OK(oven->initialize(&s_oven, &k_cfg, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_OK(oven->start(&s_oven)));
+    TEST_ASSERT_EQUAL(WS_HEALTH_DEGRADED, oven->health(&s_oven).state);
 }
 
 static void test_profile_limits_follow_the_safety_limits(void)
 {
     const ws_isystem_t *oven = ws_oven_control_vtable();
     s_send_profile_cmd(WS_CMD_SELECT_PROFILE, WS_PROFILE_ID_SAC305, 1u);
-    s_announce_limits(27000, 24000, 1000u); /* 240 C still fits, exactly */
+    s_change_limits(27000, 24000, 1000u); /* 240 C still fits, exactly */
     TEST_ASSERT_EQUAL(WS_HEALTH_HEALTHY, oven->health(&s_oven).state);
     TEST_ASSERT_EQUAL_UINT8(WS_PROFILE_ID_SAC305, ws_oven_control_status(&s_oven).selected_id);
 
-    s_announce_limits(26999, 24000, 1000u);
+    s_change_limits(26999, 24000, 1000u);
     s_drain();
     TEST_ASSERT_EQUAL(WS_HEALTH_DEGRADED, oven->health(&s_oven).state);
     TEST_ASSERT_EQUAL_UINT8(WS_PROFILE_ID_NONE, ws_oven_control_status(&s_oven).selected_id);
@@ -1136,15 +1166,15 @@ static void test_profile_limits_follow_the_safety_limits(void)
     TEST_ASSERT_EQUAL_UINT8(WS_PROFILE_ID_SN63PB37, ws_oven_control_status(&s_oven).selected_id);
 
     /* 2.5 C/s trip less the 1 C/s margin is exactly the 1.5 C/s the profiles need. */
-    s_announce_limits(28000, 15000, 1000u);
+    s_change_limits(28000, 15000, 1000u);
     TEST_ASSERT_EQUAL(WS_HEALTH_HEALTHY, oven->health(&s_oven).state);
-    s_announce_limits(28000, 14999, 1000u);
+    s_change_limits(28000, 14999, 1000u);
     TEST_ASSERT_EQUAL(WS_HEALTH_DEGRADED, oven->health(&s_oven).state);
 
     /* Nonsense blocks everything, and looser limits never widen the configured ones. */
-    s_announce_limits(1, 1, 1000u);
+    s_change_limits(1, 1, 1000u);
     TEST_ASSERT_EQUAL(WS_HEALTH_DEGRADED, oven->health(&s_oven).state);
-    s_announce_limits(99999, 99999, 99999u);
+    s_change_limits(99999, 99999, 99999u);
     TEST_ASSERT_EQUAL(WS_HEALTH_HEALTHY, oven->health(&s_oven).state);
     s_drain();
     ws_profile_t hot = k_custom;
@@ -1156,8 +1186,9 @@ static void test_profile_limits_follow_the_safety_limits(void)
     s_send_save(&hot, 5u);
     s_expect_rejected(WS_CMD_SAVE_PROFILE, 5u, WS_OVEN_CONTROL_PROFILE_INVALID);
 
-    /* A shorter sensor timeout applies here as well. */
-    s_announce_limits(28000, 24000, 500u);
+    /* A shorter sensor timeout applies here as well, also when nothing else changes. */
+    s_change_limits(28000, 24000, 1000u);
+    s_change_limits(28000, 24000, 500u);
     s_oven.cfg.heat_allowed = s_always_allowed;
     s_start_run(WS_PROFILE_ID_SAC305);
     s_sim_us += UINT64_C(499000);
@@ -1179,6 +1210,7 @@ static void test_control_config_validation(void)
         change;                                                                                    \
         TEST_ASSERT_TRUE_MESSAGE(WS_FAILED(ws_oven_control_setup(&sys, &bad)), #change);           \
     } while (0)
+    REJECTS(bad.safety_limits = NULL);
     REJECTS(bad.heater.set_duty = NULL);
     REJECTS(bad.heater.off = NULL);
     REJECTS(bad.heater.set_window = NULL);
@@ -1228,6 +1260,7 @@ int main(void)
     RUN_TEST(test_settings_while_idle);
     RUN_TEST(test_settings_during_a_run_need_an_admin_tuning_run);
     RUN_TEST(test_profile_limits_follow_the_safety_limits);
+    RUN_TEST(test_safety_limits_apply_after_a_restart);
     RUN_TEST(test_control_config_validation);
     return UNITY_END();
 }

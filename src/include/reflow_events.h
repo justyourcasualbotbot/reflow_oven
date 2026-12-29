@@ -173,7 +173,7 @@ typedef struct {
     uint16_t reserved;
 } ws_set_safety_limits_cmd_t;
 
-/** @brief The answer to an accepted SetSafetyLimits; oven_control fits its profile limits to it. */
+/** @brief The answer to an accepted SetSafetyLimits. */
 typedef struct {
     ws_safety_limits_t limits;
     ws_actor_t actor;
@@ -408,8 +408,6 @@ _Static_assert(sizeof(ws_override_setpoint_cmd_t) <= WS_OVEN_CONTROL_QUEUE_PAYLO
                "ws_override_setpoint_cmd_t exceeds oven_control 128 B queue budget");
 _Static_assert(sizeof(ws_set_control_settings_cmd_t) <= WS_OVEN_CONTROL_QUEUE_PAYLOAD,
                "ws_set_control_settings_cmd_t exceeds oven_control 128 B queue budget");
-_Static_assert(sizeof(ws_safety_limits_changed_msg_t) <= WS_OVEN_CONTROL_EVENT_PAYLOAD,
-               "ws_safety_limits_changed_msg_t exceeds oven_control 32 B event budget");
 _Static_assert(sizeof(ws_temp_sample_msg_t) <= WS_OVEN_CONTROL_EVENT_PAYLOAD,
                "ws_temp_sample_msg_t exceeds oven_control 32 B event budget");
 _Static_assert(sizeof(ws_fault_event_t) <= WS_OVEN_CONTROL_EVENT_PAYLOAD,
@@ -423,6 +421,8 @@ _Static_assert(sizeof(ws_run_aborted_msg_t) <= 32u, "ws_run_aborted_msg_t exceed
 _Static_assert(sizeof(ws_setpoint_overridden_msg_t) <= 32u, "ws_setpoint_overridden_msg_t > 32 B");
 _Static_assert(sizeof(ws_control_settings_changed_msg_t) <= 32u,
                "ws_control_settings_changed_msg_t exceeds 32 B");
+_Static_assert(sizeof(ws_safety_limits_changed_msg_t) <= 32u,
+               "ws_safety_limits_changed_msg_t exceeds 32 B");
 _Static_assert(sizeof(ws_temp_cal_changed_msg_t) <= 32u, "ws_temp_cal_changed_msg_t exceeds 32 B");
 _Static_assert(sizeof(ws_command_rejected_msg_t) <= 32u, "ws_command_rejected_msg_t exceeds 32 B");
 
