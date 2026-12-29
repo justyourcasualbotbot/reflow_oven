@@ -301,6 +301,76 @@ static void test_builtin_profiles(void)
     TEST_ASSERT_FALSE(ws_profile_builtins_valid(&tight));
 }
 
+static ws_oven_control_err_t s_override(ws_temp_centi_c_t target, ws_temp_centi_c_t temp,
+                                        ws_time_ms_t now)
+{
+    return ws_profile_engine_override(&s_eng, target, temp, now).code;
+}
+
+static void test_an_override_lasts_for_one_segment(void)
+{
+    s_start(&k_two_step, 2500, 0u);
+    (void)s_step(9900, 75000u); /* arrived: holding at 100 C */
+    TEST_ASSERT_TRUE(s_eng.holding);
+
+    /* 110 C from the measured 99 C at 1 C/s: 11 s, then the 20 s hold starts again. */
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(11000, 9900, 80000u));
+    TEST_ASSERT_TRUE(s_eng.overridden);
+    TEST_ASSERT_EQUAL_INT32(11000, ws_profile_engine_target(&s_eng));
+    TEST_ASSERT_EQUAL_INT32(9900, s_eng.setpoint_centi_c);
+    (void)s_step(10000, 85000u);
+    TEST_ASSERT_EQUAL_INT32(10400, s_eng.setpoint_centi_c);
+    (void)s_step(11000, 91000u);
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_NONE, s_step(11000, 91000u + 19999u));
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_SEGMENT_CHANGED, s_step(11000, 111000u));
+
+    /* The next segment uses its own target, and the caller's profile never changed. */
+    TEST_ASSERT_FALSE(s_eng.overridden);
+    TEST_ASSERT_EQUAL_INT32(12000, ws_profile_engine_target(&s_eng));
+    TEST_ASSERT_EQUAL_INT32(10000, k_two_step.segments[0].target_centi_c);
+}
+
+static void test_clearing_an_override_restores_the_profile(void)
+{
+    s_start(&k_two_step, 2500, 0u);
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_RUN_STATE_CONFLICT,
+                      ws_profile_engine_clear_override(&s_eng, 2500, 0u).code);
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(11000, 2500, 0u));
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(9000, 2500, 0u)); /* twice in a row */
+    TEST_ASSERT_TRUE(WS_OK(ws_profile_engine_clear_override(&s_eng, 5000, 25000u)));
+    TEST_ASSERT_FALSE(s_eng.overridden);
+    TEST_ASSERT_EQUAL_INT32(10000, ws_profile_engine_target(&s_eng));
+    (void)s_step(6000, 35000u);
+    TEST_ASSERT_EQUAL_INT32(6000, s_eng.setpoint_centi_c);
+}
+
+static void test_an_override_stays_inside_the_limits(void)
+{
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_RUN_STATE_CONFLICT, s_override(10000, 2500, 0u));
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_RUN_STATE_CONFLICT,
+                      ws_profile_engine_override(NULL, 10000, 2500, 0u).code);
+    s_start(&k_two_step, 2500, 0u);
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_VALUE_OUT_OF_RANGE, s_override(25001, 2500, 0u));
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_VALUE_OUT_OF_RANGE, s_override(5000, 2500, 0u));
+    TEST_ASSERT_EQUAL_INT32(10000, ws_profile_engine_target(&s_eng)); /* refused: no change */
+    TEST_ASSERT_FALSE(s_eng.overridden);
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(25000, 2500, 0u));
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(5001, 2500, 0u));
+
+    /* An oven that cannot follow an override still ends the run. */
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_OK, s_override(10000, 2500, 1000u));
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_NONE, s_step(2500, 1000u + 75000u + 119999u));
+    TEST_ASSERT_EQUAL(WS_PROFILE_STEP_TOO_SLOW, s_step(2500, 1000u + 75000u + 120000u));
+
+    /* No heating while cooling, whatever is asked for. */
+    s_start(&k_two_step, 2500, 0u);
+    (void)s_step(10000, 75000u);
+    (void)s_step(10000, 95000u);
+    (void)s_step(12000, 135000u);
+    TEST_ASSERT_EQUAL(WS_PHASE_COOL, ws_profile_engine_phase(&s_eng));
+    TEST_ASSERT_EQUAL(WS_OVEN_CONTROL_RUN_STATE_CONFLICT, s_override(15000, 12000, 136000u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -315,5 +385,8 @@ int main(void)
     RUN_TEST(test_profile_validation_at_every_edge);
     RUN_TEST(test_limits_validation);
     RUN_TEST(test_builtin_profiles);
+    RUN_TEST(test_an_override_lasts_for_one_segment);
+    RUN_TEST(test_clearing_an_override_restores_the_profile);
+    RUN_TEST(test_an_override_stays_inside_the_limits);
     return UNITY_END();
 }

@@ -1,8 +1,8 @@
 /**
  * @file oven_control.c
- * @brief Oven control system implementation (P3.S2.T1).
+ * @brief Oven control system implementation (P3.S2.T1 / T2).
  *
- * Physically HAL-free, and has no path to the heater.
+ * Physically HAL-free. Reaches the heater only through the injected ws_oven_heater_t.
  */
 #include <stddef.h>
 #include <string.h>
@@ -13,16 +13,20 @@
 static const char *const k_system_name = "oven_control";
 static const char *const k_system_version = "0.1.0";
 
+/* A duty of 0 for this many control periods counts as "not heating" for safety_monitor. Shorter
+ * pauses are still reported as ON: each OFF restarts its rate-of-rise measurement, so a loop that
+ * switches between 0 and a little heat every second would blind that check. */
+#define WS_OVEN_CONTROL_IDLE_PERIODS 5u
+
 static const char *const k_subscribed_events[] = {
     WS_EVT_TEMPERATURE_SAMPLED,
     WS_EVT_FAULT_RAISED,
+    WS_EVT_SAFETY_LIMITS_CHANGED,
 };
 
 static const char *const k_commands[] = {
-    WS_CMD_START_RUN,
-    WS_CMD_ABORT_RUN,
-    WS_CMD_SELECT_PROFILE,
-    WS_CMD_SAVE_PROFILE,
+    WS_CMD_START_RUN,    WS_CMD_ABORT_RUN,         WS_CMD_SELECT_PROFILE,
+    WS_CMD_SAVE_PROFILE, WS_CMD_OVERRIDE_SETPOINT, WS_CMD_SET_CONTROL_SETTINGS,
 };
 
 static const ws_actor_t k_system_actor = { .role = (uint8_t)WS_ROLE_SYSTEM, .account_id = 0u };
@@ -82,7 +86,7 @@ static ws_oven_control_err_t s_find_profile(const ws_oven_control_t *sys, uint8_
     if (profile == NULL || profile->id != id) {
         return WS_OVEN_CONTROL_PROFILE_INVALID; /* unknown id, or the RAM slot is empty */
     }
-    if (!ws_profile_is_valid(profile, &sys->cfg.limits)) {
+    if (!ws_profile_is_valid(profile, &sys->limits)) {
         return WS_OVEN_CONTROL_PROFILE_OUT_OF_RANGE;
     }
     *out = profile;
@@ -93,12 +97,53 @@ static bool s_temp_fresh(const ws_oven_control_t *sys, ws_time_ms_t now_ms)
 {
     /* A sample stamped just after this step read the clock is fresh, not 49 days old. */
     const uint32_t age_ms = (uint32_t)(now_ms - sys->temp_time_ms);
-    return sys->temp_valid && (age_ms > (uint32_t)INT32_MAX || age_ms < sys->cfg.sample_timeout_ms);
+    return sys->temp_valid && (age_ms > (uint32_t)INT32_MAX || age_ms < sys->sample_timeout_ms);
 }
 
 static bool s_heat_allowed(const ws_oven_control_t *sys)
 {
     return sys->cfg.heat_allowed(sys->cfg.heat_allowed_ctx);
+}
+
+/** Never keep showing a selection that can no longer run. */
+static void s_drop_unusable_selection(ws_oven_control_t *sys)
+{
+    const ws_profile_t *selected = NULL;
+    if (s_find_profile(sys, sys->selected_id, &selected) != WS_OVEN_CONTROL_OK) {
+        sys->selected_id = (uint8_t)WS_PROFILE_ID_NONE;
+    }
+}
+
+static void s_report_ready(ws_oven_control_t *sys, ws_time_ms_t now_ms)
+{
+    const bool builtins_ok = ws_profile_builtins_valid(&sys->limits);
+    s_update_health(sys, builtins_ok ? WS_HEALTH_HEALTHY : WS_HEALTH_DEGRADED,
+                    builtins_ok ? "ready" : "a default profile is set outside the allowed range",
+                    now_ms);
+}
+
+/* ---------------------------------------------------------------------------
+ * Heater control loop.
+ * --------------------------------------------------------------------------- */
+
+static void s_report_window(ws_oven_control_t *sys, bool on, ws_time_ms_t now_ms)
+{
+    const ws_heater_window_msg_t msg = {
+        .output_commanded_on = on ? 1u : 0u,
+        .duty_percent = (uint8_t)((sys->duty_permille + 5u) / 10u),
+        .window_ms = sys->window_ms,
+        .update_time_ms = now_ms,
+    };
+    s_publish(sys, WS_EVT_HEATER_WINDOW_UPDATED, 0u, &msg, (uint16_t)sizeof(msg));
+}
+
+/** Heater OFF now. Harmless when it is off already. */
+static void s_heater_off(ws_oven_control_t *sys, ws_time_ms_t now_ms)
+{
+    sys->cfg.heater.off(sys->cfg.heater.ctx);
+    sys->duty_permille = 0u;
+    sys->heating = false;
+    s_report_window(sys, false, now_ms);
 }
 
 /* ---------------------------------------------------------------------------
@@ -121,6 +166,7 @@ static void s_publish_phase(ws_oven_control_t *sys, ws_time_ms_t now_ms)
 static void s_abort_run(ws_oven_control_t *sys, ws_abort_reason_t reason, uint16_t fault_code,
                         ws_actor_t actor, uint32_t correlation_id, ws_time_ms_t now_ms)
 {
+    s_heater_off(sys, now_ms);
     ws_profile_engine_abort(&sys->engine);
     const ws_run_aborted_msg_t msg = {
         .profile_id = sys->engine.profile.id,
@@ -175,6 +221,48 @@ static void s_advance_run(ws_oven_control_t *sys, ws_time_ms_t now_ms)
     }
 }
 
+/** One PID update per control period while a segment is heating; otherwise the heater is OFF. */
+static void s_control_heat(ws_oven_control_t *sys, ws_time_ms_t now_ms)
+{
+    if (!ws_profile_engine_wants_heat(&sys->engine)) {
+        if (sys->heating) {
+            s_heater_off(sys, now_ms);
+        }
+        return;
+    }
+    uint32_t dt_ms = sys->cfg.control_period_ms;
+    if (!sys->heating) {
+        ws_pid_reset(&sys->pid);
+        sys->heating = true;
+        sys->last_control_ms = now_ms;
+        sys->last_nonzero_duty_ms = now_ms;
+    } else {
+        dt_ms = (uint32_t)(now_ms - sys->last_control_ms);
+        if (dt_ms < sys->cfg.control_period_ms) {
+            return;
+        }
+        sys->last_control_ms = now_ms;
+    }
+
+    sys->duty_permille =
+        ws_pid_step(&sys->pid, &sys->gains, sys->engine.setpoint_centi_c, sys->temp_centi_c, dt_ms);
+    const ws_oven_heater_result_t result =
+        sys->cfg.heater.set_duty(sys->cfg.heater.ctx, sys->duty_permille);
+    if (result != WS_OVEN_HEATER_OK) {
+        s_abort_run(sys,
+                    (result == WS_OVEN_HEATER_INHIBITED) ? WS_ABORT_OUTPUT_INHIBITED
+                                                         : WS_ABORT_OUTPUT_FAULT,
+                    (uint16_t)WS_FAULT_NONE, k_system_actor, 0u, now_ms);
+        return;
+    }
+    if (sys->duty_permille != 0u) {
+        sys->last_nonzero_duty_ms = now_ms;
+    }
+    const uint32_t pause_ms = (uint32_t)(now_ms - sys->last_nonzero_duty_ms);
+    s_report_window(sys, pause_ms < WS_OVEN_CONTROL_IDLE_PERIODS * sys->cfg.control_period_ms,
+                    now_ms);
+}
+
 /* ---------------------------------------------------------------------------
  * Inbound messages.
  * --------------------------------------------------------------------------- */
@@ -188,24 +276,28 @@ static void s_handle_start(ws_oven_control_t *sys, const ws_msg_header_t *hdr,
         refusal = WS_OVEN_CONTROL_RUN_STATE_CONFLICT;
     } else if (refusal != WS_OVEN_CONTROL_OK) {
         /* keep the reason found above */
+    } else if (cmd->tuning != 0u && cmd->actor.role != (uint8_t)WS_ROLE_ADMIN) {
+        refusal = WS_OVEN_CONTROL_NOT_PERMITTED;
     } else if (!s_temp_fresh(sys, now_ms)) {
         refusal = WS_OVEN_CONTROL_SENSOR_NOT_READY;
     } else if (!s_heat_allowed(sys)) {
         refusal = WS_OVEN_CONTROL_HEAT_NOT_ALLOWED;
     } else {
-        refusal = ws_profile_engine_start(&sys->engine, &sys->cfg.limits, profile,
-                                          sys->temp_centi_c, now_ms)
-                      .code;
+        refusal =
+            ws_profile_engine_start(&sys->engine, &sys->limits, profile, sys->temp_centi_c, now_ms)
+                .code;
     }
     if (refusal != WS_OVEN_CONTROL_OK) {
         s_reject(sys, hdr, refusal, cmd->actor, now_ms);
         return;
     }
     sys->selected_id = cmd->profile_id;
+    sys->tuning = (cmd->tuning != 0u);
     const ws_run_started_msg_t msg = {
         .profile_id = cmd->profile_id,
         .segment_count = sys->engine.profile.segment_count,
         .actor = cmd->actor,
+        .tuning = sys->tuning ? 1u : 0u,
         .start_centi_c = sys->temp_centi_c,
         .event_time_ms = now_ms,
     };
@@ -243,7 +335,7 @@ static void s_handle_save(ws_oven_control_t *sys, const ws_msg_header_t *hdr,
     if (sys->engine.active) {
         s_reject(sys, hdr, WS_OVEN_CONTROL_RUN_STATE_CONFLICT, cmd->actor, now_ms);
     } else if (cmd->profile.id != WS_PROFILE_ID_RAM ||
-               !ws_profile_is_valid(&cmd->profile, &sys->cfg.limits)) {
+               !ws_profile_is_valid(&cmd->profile, &sys->limits)) {
         s_reject(sys, hdr, WS_OVEN_CONTROL_PROFILE_INVALID, cmd->actor, now_ms);
     } else {
         sys->ram_profile = cmd->profile;
@@ -261,6 +353,102 @@ static void s_handle_abort(ws_oven_control_t *sys, const ws_msg_header_t *hdr,
     }
     s_abort_run(sys, WS_ABORT_REQUESTED, (uint16_t)WS_FAULT_NONE, cmd->actor, hdr->correlation_id,
                 now_ms);
+}
+
+static void s_handle_override(ws_oven_control_t *sys, const ws_msg_header_t *hdr,
+                              const ws_override_setpoint_cmd_t *cmd, ws_time_ms_t now_ms)
+{
+    const bool clear = (cmd->clear != 0u);
+    ws_oven_control_err_t refusal = WS_OVEN_CONTROL_SENSOR_NOT_READY;
+    if (!sys->engine.active || s_temp_fresh(sys, now_ms)) {
+        refusal =
+            clear ? ws_profile_engine_clear_override(&sys->engine, sys->temp_centi_c, now_ms).code
+                  : ws_profile_engine_override(&sys->engine, cmd->target_centi_c, sys->temp_centi_c,
+                                               now_ms)
+                        .code;
+    }
+    if (refusal != WS_OVEN_CONTROL_OK) {
+        s_reject(sys, hdr, refusal, cmd->actor, now_ms);
+        return;
+    }
+    const ws_setpoint_overridden_msg_t msg = {
+        .profile_id = sys->engine.profile.id,
+        .segment_index = sys->engine.segment_index,
+        .active = clear ? 0u : 1u,
+        .target_centi_c = ws_profile_engine_target(&sys->engine),
+        .actor = cmd->actor,
+        .event_time_ms = now_ms,
+    };
+    s_publish(sys, WS_EVT_SETPOINT_OVERRIDDEN, hdr->correlation_id, &msg, (uint16_t)sizeof(msg));
+}
+
+static ws_oven_control_err_t s_apply_settings(ws_oven_control_t *sys,
+                                              const ws_set_control_settings_cmd_t *cmd)
+{
+    const bool new_window = (cmd->window_ms != sys->window_ms);
+    if (sys->engine.active) {
+        if (!sys->tuning) {
+            return WS_OVEN_CONTROL_RUN_STATE_CONFLICT;
+        }
+        if (cmd->actor.role != (uint8_t)WS_ROLE_ADMIN) {
+            return WS_OVEN_CONTROL_NOT_PERMITTED;
+        }
+        if (new_window) {
+            return WS_OVEN_CONTROL_RUN_STATE_CONFLICT;
+        }
+    }
+    if (!ws_pid_gains_valid(&cmd->gains) || cmd->window_ms < sys->cfg.window_min_ms ||
+        cmd->window_ms > sys->cfg.window_max_ms) {
+        return WS_OVEN_CONTROL_VALUE_OUT_OF_RANGE;
+    }
+    if (new_window && !sys->cfg.heater.set_window(sys->cfg.heater.ctx, cmd->window_ms)) {
+        return WS_OVEN_CONTROL_VALUE_OUT_OF_RANGE;
+    }
+    sys->window_ms = cmd->window_ms;
+    sys->gains = cmd->gains;
+    return WS_OVEN_CONTROL_OK;
+}
+
+static void s_handle_settings(ws_oven_control_t *sys, const ws_msg_header_t *hdr,
+                              const ws_set_control_settings_cmd_t *cmd, ws_time_ms_t now_ms)
+{
+    const ws_oven_control_err_t refusal = s_apply_settings(sys, cmd);
+    if (refusal != WS_OVEN_CONTROL_OK) {
+        s_reject(sys, hdr, refusal, cmd->actor, now_ms);
+        return;
+    }
+    const ws_control_settings_changed_msg_t msg = {
+        .gains = sys->gains,
+        .window_ms = sys->window_ms,
+        .actor = cmd->actor,
+        .event_time_ms = now_ms,
+    };
+    s_publish(sys, WS_EVT_CONTROL_SETTINGS_CHANGED, hdr->correlation_id, &msg,
+              (uint16_t)sizeof(msg));
+}
+
+/** An active run keeps the profile limits it started with; the trips themselves apply at once. */
+static void s_handle_safety_limits(ws_oven_control_t *sys, const ws_safety_limits_t *safety,
+                                   ws_time_ms_t now_ms)
+{
+    const ws_oven_control_cfg_t *cfg = &sys->cfg;
+    const int64_t max_target =
+        (int64_t)safety->max_temp_centi_c - (int64_t)cfg->temp_margin_centi_c;
+    const int64_t max_ramp = ((int64_t)safety->max_runaway_slope_centi_c_per_min / 60) -
+                             (int64_t)cfg->ramp_margin_centi_c_per_s;
+    sys->limits = cfg->limits;
+    /* Too strict for any profile leaves limits that no profile passes, which is what we want. */
+    if (max_target < (int64_t)sys->limits.max_target_centi_c) {
+        sys->limits.max_target_centi_c = (max_target > 0) ? (ws_temp_centi_c_t)max_target : 0;
+    }
+    if (max_ramp < (int64_t)sys->limits.max_ramp_centi_c_per_s) {
+        sys->limits.max_ramp_centi_c_per_s = (max_ramp > 0) ? (uint16_t)max_ramp : (uint16_t)0u;
+    }
+    sys->sample_timeout_ms = (safety->sensor_stale_timeout_ms < cfg->sample_timeout_ms)
+                                 ? safety->sensor_stale_timeout_ms
+                                 : cfg->sample_timeout_ms;
+    s_drop_unusable_selection(sys);
+    s_report_ready(sys, now_ms);
 }
 
 static void s_handle_sample(ws_oven_control_t *sys, const ws_temp_sample_msg_t *msg)
@@ -305,6 +493,18 @@ static void s_handle_command(ws_oven_control_t *sys, const ws_msg_header_t *hdr,
             s_handle_save(sys, hdr, &cmd, now_ms);
             return;
         }
+    } else if (strcmp(hdr->type, WS_CMD_OVERRIDE_SETPOINT) == 0) {
+        ws_override_setpoint_cmd_t cmd = { 0 };
+        if (s_decode(&cmd, sizeof(cmd), buf, len)) {
+            s_handle_override(sys, hdr, &cmd, now_ms);
+            return;
+        }
+    } else if (strcmp(hdr->type, WS_CMD_SET_CONTROL_SETTINGS) == 0) {
+        ws_set_control_settings_cmd_t cmd = { 0 };
+        if (s_decode(&cmd, sizeof(cmd), buf, len)) {
+            s_handle_settings(sys, hdr, &cmd, now_ms);
+            return;
+        }
     } else {
         return;
     }
@@ -324,6 +524,11 @@ static void s_handle_event(ws_oven_control_t *sys, const ws_msg_header_t *hdr, c
         ws_fault_event_t msg = { 0 };
         if (s_decode(&msg, sizeof(msg), buf, len) && sys->engine.active) {
             s_abort_run(sys, WS_ABORT_SAFETY, msg.fault_code, k_system_actor, 0u, now_ms);
+        }
+    } else if (strcmp(hdr->type, WS_EVT_SAFETY_LIMITS_CHANGED) == 0) {
+        ws_safety_limits_changed_msg_t msg = { 0 };
+        if (s_decode(&msg, sizeof(msg), buf, len)) {
+            s_handle_safety_limits(sys, &msg.limits, now_ms);
         }
     }
 }
@@ -350,7 +555,12 @@ static void s_drain(ws_oven_control_t *sys, ws_queue_t *queue,
 static bool s_cfg_valid(const ws_oven_control_cfg_t *cfg)
 {
     return cfg != NULL && cfg->bus != NULL && cfg->now_us != NULL && cfg->heat_allowed != NULL &&
-           cfg->sample_timeout_ms != 0u && ws_profile_limits_valid(&cfg->limits);
+           cfg->sample_timeout_ms != 0u && ws_profile_limits_valid(&cfg->limits) &&
+           cfg->temp_margin_centi_c >= 0 && cfg->heater.set_duty != NULL &&
+           cfg->heater.off != NULL && cfg->heater.set_window != NULL &&
+           cfg->control_period_ms != 0u && ws_pid_gains_valid(&cfg->gains) &&
+           cfg->window_min_ms != 0u && cfg->window_ms >= cfg->window_min_ms &&
+           cfg->window_ms <= cfg->window_max_ms;
 }
 
 static ws_system_error_t s_init_failed(ws_oven_control_t *sys, const char *message)
@@ -438,10 +648,8 @@ static ws_system_error_t s_sys_start(void *self)
     ws_queue_flush(&sys->cmd_queue); /* a StartRun from before a stop must not start a run */
     sys->temp_valid = false;
     sys->running = true;
-    const bool builtins_ok = ws_profile_builtins_valid(&sys->cfg.limits);
-    s_update_health(sys, builtins_ok ? WS_HEALTH_HEALTHY : WS_HEALTH_DEGRADED,
-                    builtins_ok ? "ready" : "a default profile is set outside the allowed range",
-                    s_now_ms(sys));
+    s_heater_off(sys, s_now_ms(sys));
+    s_report_ready(sys, s_now_ms(sys));
     return WS_ERR_OK(ws_system_error_t);
 }
 
@@ -456,6 +664,7 @@ static ws_system_error_t s_sys_stop(void *self)
     if (sys->engine.active) {
         s_abort_run(sys, WS_ABORT_STOPPED, (uint16_t)WS_FAULT_NONE, k_system_actor, 0u, now_ms);
     }
+    s_heater_off(sys, now_ms);
     sys->running = false;
     s_update_health(sys, WS_HEALTH_STOPPED, "stopped", now_ms);
     return WS_ERR_OK(ws_system_error_t);
@@ -520,11 +729,11 @@ ws_oven_control_error_t ws_oven_control_setup(ws_oven_control_t *sys,
     /* Leave the rest alone: the bus may still point at the queue, and the RAM profile must stay. */
     sys->vtable = &k_vtable;
     sys->cfg = *cfg;
-    /* The limits may have changed: never keep showing a selection that can no longer run. */
-    const ws_profile_t *selected = NULL;
-    if (s_find_profile(sys, sys->selected_id, &selected) != WS_OVEN_CONTROL_OK) {
-        sys->selected_id = (uint8_t)WS_PROFILE_ID_NONE;
-    }
+    sys->limits = cfg->limits;
+    sys->sample_timeout_ms = cfg->sample_timeout_ms;
+    sys->gains = cfg->gains;
+    sys->window_ms = cfg->window_ms;
+    s_drop_unusable_selection(sys);
     sys->initialized = false;
     sys->health = (ws_health_status_t){ .state = WS_HEALTH_STOPPED, .detail = "uninitialized" };
     return WS_ERR_OK(ws_oven_control_error_t);
@@ -544,6 +753,7 @@ ws_oven_control_error_t ws_oven_control_step(ws_oven_control_t *sys)
     sys->temp_valid = s_temp_fresh(sys, now_ms); /* once stale, only a new sample helps */
     s_drain(sys, &sys->cmd_queue, s_handle_command, now_ms);
     s_advance_run(sys, now_ms);
+    s_control_heat(sys, now_ms);
     return WS_ERR_OK(ws_oven_control_error_t);
 }
 
@@ -561,6 +771,11 @@ ws_oven_control_status_t ws_oven_control_status(const ws_oven_control_t *sys)
         .segment_index = eng->active ? eng->segment_index : (uint8_t)0u,
         .phase = ws_profile_engine_phase(eng),
         .setpoint_centi_c = eng->active ? eng->setpoint_centi_c : 0,
+        .duty_permille = sys->duty_permille,
+        .overridden = eng->active && eng->overridden,
+        .tuning = eng->active && sys->tuning,
+        .gains = sys->gains,
+        .window_ms = sys->window_ms,
     };
 }
 

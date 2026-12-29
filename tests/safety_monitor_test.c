@@ -964,6 +964,175 @@ static void test_plausibility_config_validation(void)
     TEST_ASSERT_TRUE(WS_FAILED(ws_safety_monitor_setup(&mon, &bad)));
 }
 
+static bool s_locked;
+
+static bool s_is_locked(void *ctx)
+{
+    TEST_ASSERT_EQUAL_PTR(&s_locked, ctx);
+    return s_locked;
+}
+
+static const ws_safety_limits_t k_built_in = {
+    .max_temp_centi_c = 28000,
+    .max_runaway_slope_centi_c_per_min = 24000,
+    .sensor_stale_timeout_ms = 1000u,
+};
+static const ws_safety_limits_t k_floor = {
+    .max_temp_centi_c = 15000,
+    .max_runaway_slope_centi_c_per_min = 12000,
+    .sensor_stale_timeout_ms = 500u,
+};
+
+/** Send SetSafetyLimits and return the type of its answer. */
+static const char *s_set_limits(const void *cmd, uint16_t len, void *answer, uint16_t size)
+{
+    const ws_msg_header_t cmd_hdr = {
+        .type = WS_CMD_SET_SAFETY_LIMITS,
+        .source = "test_settings",
+        .correlation_id = 88u,
+    };
+    ws_msg_header_t hdr = { 0 };
+    uint16_t got = 0u;
+    s_drain_observer();
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &cmd_hdr, cmd, len)));
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_receive(&s_obs_queue, &hdr, answer, size, &got)));
+    TEST_ASSERT_EQUAL_UINT16(size, got);
+    TEST_ASSERT_EQUAL_UINT32(88u, hdr.correlation_id);
+    TEST_ASSERT_EQUAL_STRING("safety_monitor", hdr.source);
+    return hdr.type;
+}
+
+static void s_expect_limits_refused(const ws_safety_limits_t *want, ws_safety_err_t error)
+{
+    const ws_safety_limits_t before = ws_safety_monitor_limits(&s_safety);
+    const ws_set_safety_limits_cmd_t cmd = { .limits = *want, .actor = { .role = WS_ROLE_ADMIN } };
+    ws_command_rejected_msg_t msg = { 0 };
+    TEST_ASSERT_EQUAL_STRING(WS_EVT_COMMAND_REJECTED,
+                             s_set_limits(&cmd, sizeof(cmd), &msg, sizeof(msg)));
+    TEST_ASSERT_EQUAL_STRING(WS_CMD_SET_SAFETY_LIMITS, msg.command);
+    TEST_ASSERT_EQUAL(error, msg.error);
+    TEST_ASSERT_EQUAL_UINT8(WS_ROLE_ADMIN, msg.actor.role);
+    const ws_safety_limits_t after = ws_safety_monitor_limits(&s_safety);
+    TEST_ASSERT_EQUAL_MEMORY(&before, &after, sizeof(after));
+}
+
+static void s_accept_limits(const ws_safety_limits_t *want)
+{
+    const ws_set_safety_limits_cmd_t cmd = { .limits = *want, .actor = { .role = WS_ROLE_ADMIN } };
+    ws_safety_limits_changed_msg_t msg = { 0 };
+    TEST_ASSERT_EQUAL_STRING(WS_EVT_SAFETY_LIMITS_CHANGED,
+                             s_set_limits(&cmd, sizeof(cmd), &msg, sizeof(msg)));
+    TEST_ASSERT_EQUAL_MEMORY(want, &msg.limits, sizeof(*want));
+    TEST_ASSERT_EQUAL_UINT8(WS_ROLE_ADMIN, msg.actor.role);
+    const ws_safety_limits_t now = ws_safety_monitor_limits(&s_safety);
+    TEST_ASSERT_EQUAL_MEMORY(want, &now, sizeof(now));
+}
+
+static void s_start_with_adjustable_limits(void)
+{
+    ws_safety_cfg_t cfg = k_plausibility_cfg;
+    cfg.settings_locked = s_is_locked;
+    cfg.settings_locked_ctx = &s_locked;
+    cfg.limit_floor = k_floor;
+    s_locked = false;
+    s_restart_with(&cfg);
+    const ws_queue_cfg_t obs_cfg = {
+        .depth = 32u,
+        .payload_size = 32u,
+        .overflow = WS_OVERFLOW_DROP_OLDEST,
+        .storage = &s_obs_storage,
+    };
+    s_obs_queue = (ws_queue_t){ 0 };
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_subscribe(&s_bus, &obs_cfg, &s_obs_queue)));
+}
+
+static void test_limits_can_only_get_stricter_than_the_build(void)
+{
+    s_start_with_adjustable_limits();
+    s_accept_limits(&k_floor);
+    s_accept_limits(&k_built_in); /* back up to the built-in values, but no further */
+
+    for (uint32_t field = 0u; field < 3u; ++field) {
+        ws_safety_limits_t high = k_built_in;
+        ws_safety_limits_t low = k_floor;
+        if (field == 0u) {
+            high.max_temp_centi_c += 1;
+            low.max_temp_centi_c -= 1;
+        } else if (field == 1u) {
+            high.max_runaway_slope_centi_c_per_min += 1;
+            low.max_runaway_slope_centi_c_per_min -= 1;
+        } else {
+            high.sensor_stale_timeout_ms += 1u;
+            low.sensor_stale_timeout_ms -= 1u;
+        }
+        s_expect_limits_refused(&high, WS_SAFETY_LIMIT_OUT_OF_RANGE);
+        s_expect_limits_refused(&low, WS_SAFETY_LIMIT_OUT_OF_RANGE);
+    }
+
+    s_locked = true; /* a run is active */
+    s_expect_limits_refused(&k_floor, WS_SAFETY_SETTINGS_LOCKED);
+
+    const uint8_t junk[3] = { 0u };
+    ws_command_rejected_msg_t msg = { 0 };
+    TEST_ASSERT_EQUAL_STRING(WS_EVT_COMMAND_REJECTED,
+                             s_set_limits(junk, sizeof(junk), &msg, sizeof(msg)));
+    TEST_ASSERT_EQUAL(WS_SAFETY_BAD_COMMAND, msg.error);
+    TEST_ASSERT_EQUAL_UINT8(WS_ROLE_SYSTEM, msg.actor.role);
+}
+
+static void test_stricter_limits_really_trip_earlier(void)
+{
+    s_start_with_adjustable_limits();
+    s_accept_limits(&k_floor);
+    s_pub_sample(15000, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_output_allowed(&s_safety));
+    s_pub_sample(15025, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_OVERTEMP));
+
+    s_start_with_adjustable_limits();
+    s_accept_limits(&k_floor);
+    s_pub_window(true, 50u);
+    s_pub_sample(5000, WS_TEMP_VALID, 0u);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    s_sim_us += UINT64_C(499000);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_FALSE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
+    s_sim_us += UINT64_C(1000);
+    TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_SENSOR_STALE));
+
+    s_start_with_adjustable_limits();
+    s_accept_limits(&k_floor);
+    s_pub_window(true, 50u);
+    for (uint32_t i = 0u; i <= 4u; ++i) { /* 3 C/s: allowed by the build, not by the floor */
+        s_pub_sample(5000 + ((ws_temp_centi_c_t)i * 75), WS_TEMP_VALID, 0u);
+        TEST_ASSERT_TRUE(WS_OK(ws_safety_monitor_step(&s_safety)));
+        s_sim_us += UINT64_C(250000);
+    }
+    TEST_ASSERT_TRUE(ws_safety_monitor_is_fault_active(&s_safety, WS_FAULT_RUNAWAY_DETECTED));
+}
+
+/* A new configuration brings the built-in limits back, and stays the ceiling. */
+static void test_a_new_configuration_undoes_the_limits(void)
+{
+    s_start_with_adjustable_limits();
+    s_accept_limits(&k_floor);
+    const ws_isystem_t *vt = s_safety.vtable;
+    ws_safety_cfg_t cfg = s_safety.cfg;
+    cfg.max_temp_centi_c = 26000;
+    TEST_ASSERT_TRUE(WS_OK(vt->stop(&s_safety)));
+    TEST_ASSERT_TRUE(WS_OK(vt->initialize(&s_safety, &cfg, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_OK(vt->start(&s_safety)));
+    TEST_ASSERT_EQUAL_INT32(26000, ws_safety_monitor_limits(&s_safety).max_temp_centi_c);
+    ws_safety_limits_t want = k_floor;
+    want.max_temp_centi_c = 26001;
+    s_expect_limits_refused(&want, WS_SAFETY_LIMIT_OUT_OF_RANGE);
+    TEST_ASSERT_EQUAL_INT32(0, ws_safety_monitor_limits(NULL).max_temp_centi_c);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -994,5 +1163,8 @@ int main(void)
     RUN_TEST(test_wiped_monitor_is_refused_until_the_bus_is_reset);
     RUN_TEST(test_initialize_takes_a_config_and_refuses_what_it_cannot_apply);
     RUN_TEST(test_plausibility_config_validation);
+    RUN_TEST(test_limits_can_only_get_stricter_than_the_build);
+    RUN_TEST(test_stricter_limits_really_trip_earlier);
+    RUN_TEST(test_a_new_configuration_undoes_the_limits);
     return UNITY_END();
 }

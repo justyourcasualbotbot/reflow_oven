@@ -90,6 +90,7 @@ add_library(reflow_core STATIC
     src/app/app_api.c
     src/systems/temp_sampling/temp_sampling.c
     src/systems/safety_monitor/safety_monitor.c
+    src/systems/oven_control/pid.c
     src/systems/oven_control/profile_engine.c
     src/systems/oven_control/oven_control.c)
 target_include_directories(reflow_core
@@ -226,7 +227,7 @@ else()
     add_test(NAME safety_monitor_test COMMAND safety_monitor_test)
     set_tests_properties(safety_monitor_test PROPERTIES TIMEOUT 10)
 
-    foreach(_t profile_engine_test oven_control_test)
+    foreach(_t pid_test profile_engine_test oven_control_test)
         add_executable(${_t} tests/${_t}.c)
         target_include_directories(${_t} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
@@ -294,6 +295,30 @@ else()
     add_test(NAME app_wiring_test COMMAND app_wiring_test)
     set_tests_properties(app_wiring_test PROPERTIES TIMEOUT 10)
     add_dependencies(app_wiring_test user_types)
+
+    # The whole application on a simulated oven, as a test and as a program to watch. Both use the
+    # host-only hooks in app_test_hooks.h.
+    add_executable(control_loop_test tests/control_loop_test.c)
+    target_link_libraries(control_loop_test PRIVATE unity)
+    add_executable(reflow_run_sim tests/sim/run_sim.c)
+    foreach(_t control_loop_test reflow_run_sim)
+        target_include_directories(${_t} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
+            "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
+            "${REFLOW_BOARD_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/oven_control")
+        target_link_libraries(${_t} PRIVATE reflow_warnings
+            reflow_core
+            ws_board
+            ws-bus-embedded-c
+            ws-hal-stm32f7-embedded-c)
+        target_compile_definitions(${_t} PRIVATE REFLOW_PLATFORM_HOST=1)
+        add_dependencies(${_t} user_types)
+    endforeach()
+    add_test(NAME control_loop_test COMMAND control_loop_test)
+    set_tests_properties(control_loop_test PROPERTIES TIMEOUT 10)
 
     add_executable(reflow_sim
         tests/sim/phase0_sim.c)

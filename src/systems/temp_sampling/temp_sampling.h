@@ -25,7 +25,9 @@ extern "C" {
 #endif
 
 #define WS_TEMP_FILTER_MAX 8u
-#define WS_TEMP_CAL_LIMIT_CENTI_C 5000 /* +/- 50.00 C calibration offset bound */
+/* +/- 10.00 C (lead decision, 2026-12-30): enough for normal thermocouple error, too little to
+ * hide a badly placed probe. */
+#define WS_TEMP_CAL_LIMIT_CENTI_C 1000
 #define WS_TEMP_SPIKE_REBASE_COUNT                                                                 \
     3u /* consecutive AGREEING out-of-step readings re-anchor baseline */
 
@@ -39,6 +41,9 @@ typedef enum {
     WS_TEMP_SAMPLING_BAD_CONFIG,
     WS_TEMP_SAMPLING_NOT_RUNNING,
     WS_TEMP_SAMPLING_BUS_FAILED,
+    WS_TEMP_SAMPLING_BAD_COMMAND, /**< Payload has the wrong size. */
+    WS_TEMP_SAMPLING_CAL_OUT_OF_RANGE, /**< Offset beyond WS_TEMP_CAL_LIMIT_CENTI_C. */
+    WS_TEMP_SAMPLING_SETTINGS_LOCKED, /**< A run is active. */
 } ws_temp_sampling_err_t;
 WS_ERROR_TYPE(ws_temp_sampling_err_t, ws_temp_sampling_error_t);
 
@@ -52,6 +57,9 @@ typedef struct {
     ws_temp_centi_c_t cal_offset_centi_c; /**< Signed thermocouple offset in C * 100. */
     ws_temp_centi_c_t
         max_step_centi_c; /**< 0 = disabled; else max delta per sample before NOISE. */
+    /** While this returns true, SetTempCalOffset is refused. Optional: NULL never locks. */
+    bool (*settings_locked)(void *ctx);
+    void *settings_locked_ctx;
 } ws_temp_sampling_cfg_t;
 
 typedef struct {

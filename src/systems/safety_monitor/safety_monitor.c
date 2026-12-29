@@ -27,7 +27,11 @@ static const char *const k_subscribed_events[] = {
     WS_EVT_HEATER_WINDOW_UPDATED,
 };
 
-static const char *const k_commands[] = { WS_CMD_CLEAR_FAULT, WS_CMD_RESET_FAULT };
+static const char *const k_commands[] = {
+    WS_CMD_CLEAR_FAULT,
+    WS_CMD_RESET_FAULT,
+    WS_CMD_SET_SAFETY_LIMITS,
+};
 
 static ws_time_ms_t s_now_ms(const ws_safety_monitor_t *sys)
 {
@@ -244,6 +248,67 @@ static void s_handle_clear_or_reset(ws_safety_monitor_t *sys, const ws_msg_heade
     if (sys->active_fault_mask == 0u) {
         s_update_health(sys, WS_HEALTH_HEALTHY, "all safety checks clear", now_ms);
     }
+}
+
+static void s_answer(ws_safety_monitor_t *sys, const char *type, uint32_t correlation_id,
+                     const void *payload, uint16_t len)
+{
+    const ws_msg_header_t hdr = {
+        .type = type,
+        .source = k_system_name,
+        .correlation_id = correlation_id,
+    };
+    (void)ws_bus_publish(sys->cfg.bus, &hdr, payload, len);
+}
+
+static bool s_limits_allowed(const ws_safety_monitor_t *sys, const ws_safety_limits_t *want)
+{
+    const ws_safety_limits_t *lo = &sys->cfg.limit_floor;
+    const ws_safety_limits_t *hi = &sys->ceiling;
+    return want->max_temp_centi_c > 0 && want->max_temp_centi_c >= lo->max_temp_centi_c &&
+           want->max_temp_centi_c <= hi->max_temp_centi_c &&
+           want->max_runaway_slope_centi_c_per_min > 0 &&
+           want->max_runaway_slope_centi_c_per_min >= lo->max_runaway_slope_centi_c_per_min &&
+           want->max_runaway_slope_centi_c_per_min <= hi->max_runaway_slope_centi_c_per_min &&
+           want->sensor_stale_timeout_ms != 0u &&
+           want->sensor_stale_timeout_ms >= lo->sensor_stale_timeout_ms &&
+           want->sensor_stale_timeout_ms <= hi->sensor_stale_timeout_ms;
+}
+
+/** All three limits change together or not at all, so no half-applied set is ever in force. */
+static void s_handle_set_limits(ws_safety_monitor_t *sys, const ws_msg_header_t *hdr,
+                                const uint8_t *buf, uint16_t len, ws_time_ms_t now_ms)
+{
+    ws_set_safety_limits_cmd_t cmd = { 0 };
+    ws_safety_err_t refusal = WS_SAFETY_OK;
+    if (len != (uint16_t)sizeof(cmd) || !ws_copy_bytes(&cmd, sizeof(cmd), buf, sizeof(cmd))) {
+        cmd.actor.role = (uint8_t)WS_ROLE_SYSTEM; /* it does not say who sent it */
+        refusal = WS_SAFETY_BAD_COMMAND;
+    } else if (sys->cfg.settings_locked != NULL &&
+               sys->cfg.settings_locked(sys->cfg.settings_locked_ctx)) {
+        refusal = WS_SAFETY_SETTINGS_LOCKED;
+    } else if (!s_limits_allowed(sys, &cmd.limits)) {
+        refusal = WS_SAFETY_LIMIT_OUT_OF_RANGE;
+    }
+    if (refusal != WS_SAFETY_OK) {
+        const ws_command_rejected_msg_t msg = {
+            .command = WS_CMD_SET_SAFETY_LIMITS,
+            .error = (uint8_t)refusal,
+            .actor = cmd.actor,
+            .event_time_ms = now_ms,
+        };
+        s_answer(sys, WS_EVT_COMMAND_REJECTED, hdr->correlation_id, &msg, (uint16_t)sizeof(msg));
+        return;
+    }
+    sys->cfg.max_temp_centi_c = cmd.limits.max_temp_centi_c;
+    sys->cfg.max_runaway_slope_centi_c_per_min = cmd.limits.max_runaway_slope_centi_c_per_min;
+    sys->cfg.sensor_stale_timeout_ms = cmd.limits.sensor_stale_timeout_ms;
+    const ws_safety_limits_changed_msg_t msg = {
+        .limits = cmd.limits,
+        .actor = cmd.actor,
+        .event_time_ms = now_ms,
+    };
+    s_answer(sys, WS_EVT_SAFETY_LIMITS_CHANGED, hdr->correlation_id, &msg, (uint16_t)sizeof(msg));
 }
 
 /** F3: temperature climbs faster than the limit while the heater is commanded ON. */
@@ -625,6 +690,18 @@ const ws_isystem_t *ws_safety_monitor_vtable(void)
     return &k_vtable;
 }
 
+ws_safety_limits_t ws_safety_monitor_limits(const ws_safety_monitor_t *sys)
+{
+    if (sys == NULL) {
+        return (ws_safety_limits_t){ 0 };
+    }
+    return (ws_safety_limits_t){
+        .max_temp_centi_c = sys->cfg.max_temp_centi_c,
+        .max_runaway_slope_centi_c_per_min = sys->cfg.max_runaway_slope_centi_c_per_min,
+        .sensor_stale_timeout_ms = sys->cfg.sensor_stale_timeout_ms,
+    };
+}
+
 ws_safety_error_t ws_safety_monitor_setup(ws_safety_monitor_t *sys, const ws_safety_cfg_t *cfg)
 {
     if (sys == NULL || !s_cfg_valid(cfg)) {
@@ -644,6 +721,7 @@ ws_safety_error_t ws_safety_monitor_setup(ws_safety_monitor_t *sys, const ws_saf
     /* Leave the rest alone: the bus may still point at the queue, and latched faults must stay. */
     sys->vtable = &k_vtable;
     sys->cfg = *cfg;
+    sys->ceiling = ws_safety_monitor_limits(sys);
     sys->initialized = false;
     sys->health = (ws_health_status_t){ .state = WS_HEALTH_STOPPED, .detail = "uninitialized" };
     return WS_ERR_OK(ws_safety_error_t);
@@ -696,6 +774,8 @@ ws_safety_error_t ws_safety_monitor_step(ws_safety_monitor_t *sys)
             if (ws_copy_bytes(&cmd, sizeof(cmd), buf, sizeof(cmd))) {
                 s_handle_clear_or_reset(sys, &hdr, &cmd, true, now_ms);
             }
+        } else if (strcmp(hdr.type, WS_CMD_SET_SAFETY_LIMITS) == 0) {
+            s_handle_set_limits(sys, &hdr, buf, len, now_ms);
         }
     }
 

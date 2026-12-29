@@ -42,6 +42,7 @@ typedef enum {
     WS_HEATER_OUT_NOT_INIT, /**< Operation called before ws_heater_output_init(). */
     WS_HEATER_OUT_HW_FAULT, /**< The injected tick source failed to start. */
     WS_HEATER_OUT_INHIBITED, /**< Refused: a safety kill is latched (see release()). */
+    WS_HEATER_OUT_BUSY, /**< Not possible while the output is enabled. */
 } ws_heater_output_err_t;
 WS_ERROR_TYPE(ws_heater_output_err_t, ws_heater_output_error_t);
 
@@ -126,6 +127,14 @@ ws_heater_output_error_t ws_heater_output_init(ws_heater_output_t *out,
  * never resumes an old duty.
  */
 ws_heater_output_error_t ws_heater_output_enable(ws_heater_output_t *out, bool enable);
+
+/**
+ * @brief Change the control window length without touching the safety inhibit.
+ *
+ * Only while the output is disabled: fails with WS_HEATER_OUT_BUSY otherwise, and with
+ * WS_HEATER_OUT_BAD_CONFIG if the length does not suit the tick and the minimum pulse times.
+ */
+ws_heater_output_error_t ws_heater_output_set_window(ws_heater_output_t *out, uint32_t window_ms);
 
 /**
  * @brief Command a new heater duty cycle in permille (0..1000) and refresh the command timeout.

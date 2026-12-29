@@ -48,6 +48,8 @@ typedef struct {
     ws_profile_t profile; /**< Private copy, so nothing can change a profile during its run. */
     bool active;
     bool holding;
+    bool overridden; /**< The current segment has a temporary target. */
+    ws_temp_centi_c_t profile_target_centi_c; /**< What that segment's target was before. */
     uint8_t segment_index; /**< Equals profile.segment_count in the cool phase. */
     ws_time_ms_t run_start_ms;
     ws_time_ms_t segment_start_ms;
@@ -84,6 +86,23 @@ ws_oven_control_error_t ws_profile_engine_start(ws_profile_engine_t *eng,
 /** @brief Advance the run. After COMPLETED, TOO_SLOW or COOL_TIMEOUT the run is over. */
 ws_profile_step_t ws_profile_engine_step(ws_profile_engine_t *eng, ws_temp_centi_c_t temp_centi_c,
                                          ws_time_ms_t now_ms);
+
+/**
+ * @brief Give the current heating segment another target, until the segment ends.
+ *
+ * The setpoint ramps there from @p temp_centi_c at the segment's own rate, and then its hold
+ * starts again. The time limit for arriving starts again too. The caller's profile never changes.
+ * Fails with RUN_STATE_CONFLICT outside a heating segment, or VALUE_OUT_OF_RANGE.
+ */
+ws_oven_control_error_t ws_profile_engine_override(ws_profile_engine_t *eng,
+                                                   ws_temp_centi_c_t target_centi_c,
+                                                   ws_temp_centi_c_t temp_centi_c,
+                                                   ws_time_ms_t now_ms);
+
+/** @brief Go back to the profile's own target. RUN_STATE_CONFLICT if nothing is overridden. */
+ws_oven_control_error_t ws_profile_engine_clear_override(ws_profile_engine_t *eng,
+                                                         ws_temp_centi_c_t temp_centi_c,
+                                                         ws_time_ms_t now_ms);
 
 /** @brief End the run now. Harmless when none is active. */
 void ws_profile_engine_abort(ws_profile_engine_t *eng);

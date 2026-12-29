@@ -201,6 +201,31 @@ ws_heater_output_error_t ws_heater_output_enable(ws_heater_output_t *out, bool e
     return err;
 }
 
+ws_heater_output_error_t ws_heater_output_set_window(ws_heater_output_t *out, uint32_t window_ms)
+{
+    if (out == NULL || !out->st.initialized) {
+        return WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_NOT_INIT, WS_SEVERITY_RECOVERABLE,
+                      "heater_output not initialized", "heater_output.set_window");
+    }
+    ws_heater_output_error_t err = WS_ERR_OK(ws_heater_output_error_t);
+    const uint32_t key = s_lock(out);
+    ws_heater_output_cfg_t cfg = out->cfg;
+    cfg.window_ms = window_ms;
+    uint32_t max_nonfull_on_ms = 0u;
+    if (out->st.enabled) {
+        err = WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_BUSY, WS_SEVERITY_RECOVERABLE,
+                     "heater_output is enabled", "heater_output.set_window");
+    } else if (!s_validate_cfg(&cfg, &max_nonfull_on_ms)) {
+        err = WS_ERR(ws_heater_output_error_t, WS_HEATER_OUT_BAD_CONFIG, WS_SEVERITY_RECOVERABLE,
+                     "window does not suit the tick or pulse times", "heater_output.set_window");
+    } else {
+        out->cfg.window_ms = window_ms;
+        out->max_nonfull_on_ms = max_nonfull_on_ms;
+    }
+    s_unlock(out, key);
+    return err;
+}
+
 ws_heater_output_error_t ws_heater_output_set_duty(ws_heater_output_t *out, uint16_t duty_permille)
 {
     if (out == NULL || !out->st.initialized) {

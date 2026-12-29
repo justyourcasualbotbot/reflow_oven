@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # scripts/test.sh — canonical test entry for reflow_oven.
 #
-# Usage: scripts/test.sh [--on-target | --sim | --sim-demo]
+# Usage: scripts/test.sh [--on-target | --sim | --sim-demo | --sim-run [args]]
 #   Host tier (default): builds host-debug, host-release, host-disco-debug and host-asan (address
 #   and undefined-behaviour sanitizers) and runs the
 #   Unity CTest suites for each. Base libraries are tested in their own repositories.
 #   --on-target: additionally probes/flashes target-debug ELF via OpenOCD when attached.
 #   --sim:       builds host-debug and launches the interactive human simulation harness.
 #   --sim-demo:  builds host-debug and runs the non-interactive guided simulation trace.
+#   --sim-run:   runs the real application on a simulated oven and prints the reflow run. The
+#                arguments after it go to the simulator, for example: sac305 button=100
 
 set -euo pipefail
 
@@ -24,8 +26,14 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$(dirname "$SCRIPT_DIR")"
 
 usage() {
-    echo "usage: scripts/test.sh [--on-target | --sim | --sim-demo]" >&2
+    echo "usage: scripts/test.sh [--on-target | --sim | --sim-demo | --sim-run [args]]" >&2
 }
+
+if [ "${1:-}" = "--sim-run" ]; then
+    shift
+    scripts/build.sh host-debug
+    exec ./build/host-debug/reflow_run_sim "$@"
+fi
 
 on_target=0
 sim_mode=""

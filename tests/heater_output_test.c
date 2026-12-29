@@ -674,6 +674,42 @@ static void test_invalid_configs_and_uninitialized_rejected(void)
     TEST_ASSERT_EQUAL_INT(WS_HEATER_OUT_BAD_CONFIG, ws_heater_output_set_duty(&out, 1001u).code);
 }
 
+static void test_window_length_changes_only_while_disabled(void)
+{
+    s_ssr_sink_t sink = { 0 };
+    ws_heater_output_t out = { 0 };
+    ws_heater_output_cfg_t cfg = s_test_cfg(&sink);
+    cfg.lock = s_test_lock;
+    cfg.unlock = s_test_unlock;
+    TEST_ASSERT_EQUAL(WS_HEATER_OUT_NOT_INIT, ws_heater_output_set_window(&out, 1000u).code);
+    TEST_ASSERT_EQUAL(WS_HEATER_OUT_NOT_INIT, ws_heater_output_set_window(NULL, 1000u).code);
+    TEST_ASSERT_TRUE(WS_OK(ws_heater_output_init(&out, &cfg)));
+
+    /* Allowed under a safety kill, and it must not lift it. */
+    TEST_ASSERT_TRUE(WS_OK(ws_heater_output_set_window(&out, 1000u)));
+    TEST_ASSERT_EQUAL(WS_HEATER_OUT_INHIBITED, ws_heater_output_enable(&out, true).code);
+
+    TEST_ASSERT_EQUAL(WS_HEATER_OUT_BAD_CONFIG, ws_heater_output_set_window(&out, 1010u).code);
+    TEST_ASSERT_EQUAL(WS_HEATER_OUT_BAD_CONFIG, ws_heater_output_set_window(&out, 200u).code);
+    TEST_ASSERT_EQUAL(WS_HEATER_OUT_BAD_CONFIG, ws_heater_output_set_window(&out, 0u).code);
+
+    ws_heater_output_release(&out);
+    TEST_ASSERT_TRUE(WS_OK(ws_heater_output_enable(&out, true)));
+    TEST_ASSERT_EQUAL(WS_HEATER_OUT_BUSY, ws_heater_output_set_window(&out, 2000u).code);
+
+    /* 95 % of 1 s is 950 ms, but the new window still keeps its 200 ms minimum OFF time. */
+    TEST_ASSERT_TRUE(WS_OK(ws_heater_output_set_duty(&out, 950u)));
+    for (uint32_t w = 0u; w < 3u; ++w) {
+        uint32_t on_ticks = 0u;
+        for (uint32_t t = 0u; t < 50u; ++t) {
+            ws_heater_output_tick(&out);
+            on_ticks += sink.level ? 1u : 0u;
+        }
+        TEST_ASSERT_EQUAL_UINT32(40u, on_ticks);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, s_lock_depth);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -690,5 +726,6 @@ int main(void)
     RUN_TEST(test_reinit_stops_the_old_tick_and_sink);
     RUN_TEST(test_reinit_applies_a_longer_min_off);
     RUN_TEST(test_invalid_configs_and_uninitialized_rejected);
+    RUN_TEST(test_window_length_changes_only_while_disabled);
     return UNITY_END();
 }

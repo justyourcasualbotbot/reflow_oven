@@ -39,6 +39,10 @@ extern "C" {
 #define WS_EVT_PROFILE_SELECTED "ProfileSelected"
 #define WS_EVT_PROFILE_SAVED "ProfileSaved"
 #define WS_EVT_COMMAND_REJECTED "CommandRejected"
+#define WS_EVT_SETPOINT_OVERRIDDEN "SetpointOverridden"
+#define WS_EVT_CONTROL_SETTINGS_CHANGED "ControlSettingsChanged"
+#define WS_EVT_SAFETY_LIMITS_CHANGED "SafetyLimitsChanged"
+#define WS_EVT_TEMP_CAL_CHANGED "TempCalChanged"
 
 /* Single-handler commands (imperative). */
 #define WS_CMD_CLEAR_FAULT "ClearFault"
@@ -48,6 +52,12 @@ extern "C" {
 #define WS_CMD_ABORT_RUN "AbortRun"
 #define WS_CMD_SELECT_PROFILE "SelectProfile"
 #define WS_CMD_SAVE_PROFILE "SaveProfile"
+#define WS_CMD_OVERRIDE_SETPOINT "OverrideSetpoint"
+/* UpdateSettings is one command per owner, because a command has exactly one handler:
+ * SetTempCalOffset (temp_sampling), SetSafetyLimits (safety_monitor), SetControlSettings
+ * (oven_control). */
+#define WS_CMD_SET_CONTROL_SETTINGS "SetControlSettings"
+#define WS_CMD_SET_SAFETY_LIMITS "SetSafetyLimits"
 
 /* Per-system queue budgets (project_understanding.md §3.3). */
 #define WS_TEMP_SAMPLING_QUEUE_DEPTH 8u
@@ -106,6 +116,14 @@ typedef struct {
     uint16_t reserved;
 } ws_set_temp_cal_cmd_t;
 
+/** @brief The answer to an accepted SetTempCalOffset. */
+typedef struct {
+    ws_temp_centi_c_t cal_offset_centi_c;
+    ws_actor_t actor;
+    uint16_t reserved;
+    ws_time_ms_t event_time_ms;
+} ws_temp_cal_changed_msg_t;
+
 /* ---------------------------------------------------------------------------
  * Safety monitor fault codes, events, and commands (testing_spec.md F1-F5, F15, F16).
  * --------------------------------------------------------------------------- */
@@ -142,12 +160,33 @@ typedef struct {
     ws_actor_t actor; /**< Caller role/account (enforcement in P6). */
 } ws_fault_cmd_t;
 
+/** @brief The safety limits a user may change, but only to something stricter than the build. */
+typedef struct {
+    ws_temp_centi_c_t max_temp_centi_c; /**< F4 trip in C * 100. */
+    ws_temp_centi_c_t max_runaway_slope_centi_c_per_min; /**< F3 trip in C * 100 per minute. */
+    uint32_t sensor_stale_timeout_ms; /**< F2 trip. */
+} ws_safety_limits_t;
+
+typedef struct {
+    ws_safety_limits_t limits;
+    ws_actor_t actor;
+    uint16_t reserved;
+} ws_set_safety_limits_cmd_t;
+
+/** @brief The answer to an accepted SetSafetyLimits; oven_control fits its profile limits to it. */
+typedef struct {
+    ws_safety_limits_t limits;
+    ws_actor_t actor;
+    uint16_t reserved;
+    ws_time_ms_t event_time_ms;
+} ws_safety_limits_changed_msg_t;
+
 /* ---------------------------------------------------------------------------
  * Heater control-window heartbeat seam (F5 — produced by oven_control in P3).
  * --------------------------------------------------------------------------- */
 
 typedef struct {
-    uint8_t output_commanded_on; /**< 1 = heater duty > 0 / active; 0 = heater idle/off. */
+    uint8_t output_commanded_on; /**< 1 = heating, also through a short pause at duty 0. */
     uint8_t duty_percent; /**< 0..100 commanded output duty. */
     uint16_t window_ms; /**< Control window duration in ms (e.g. 2000 ms). */
     ws_time_ms_t update_time_ms; /**< Monotonic timestamp of this window update. */
@@ -203,6 +242,8 @@ typedef enum {
     WS_OVEN_CONTROL_RUN_STATE_CONFLICT, /**< Not possible while a run is (or is not) active. */
     WS_OVEN_CONTROL_SENSOR_NOT_READY, /**< No fresh valid temperature. */
     WS_OVEN_CONTROL_HEAT_NOT_ALLOWED, /**< safety_monitor holds the heater OFF. */
+    WS_OVEN_CONTROL_VALUE_OUT_OF_RANGE, /**< Override target, gain or window is not allowed. */
+    WS_OVEN_CONTROL_NOT_PERMITTED, /**< Only an admin may do this. */
 } ws_oven_control_err_t;
 WS_ERROR_TYPE(ws_oven_control_err_t, ws_oven_control_error_t);
 
@@ -214,13 +255,15 @@ typedef enum {
     WS_ABORT_TOO_SLOW, /**< The oven did not reach a segment target in time. */
     WS_ABORT_COOL_TIMEOUT, /**< The oven did not cool down in time. */
     WS_ABORT_STOPPED, /**< oven_control was stopped during the run. */
+    WS_ABORT_OUTPUT_INHIBITED, /**< The heater driver is latched OFF although safety allows heat. */
+    WS_ABORT_OUTPUT_FAULT, /**< The heater driver could not carry out a command. */
 } ws_abort_reason_t;
 
 /** @brief StartRun and SelectProfile. */
 typedef struct {
     uint8_t profile_id;
-    uint8_t reserved;
-    ws_actor_t actor; /**< Caller role/account (enforcement in P6). */
+    uint8_t tuning; /**< StartRun only: 1 = PID gains may change during this run (admin only). */
+    ws_actor_t actor; /**< Caller role/account (sign-in arrives in P6). */
 } ws_profile_cmd_t;
 
 typedef struct {
@@ -233,10 +276,33 @@ typedef struct {
     ws_profile_t profile; /**< id must be WS_PROFILE_ID_RAM. */
 } ws_save_profile_cmd_t;
 
+/** @brief Change the target of the current segment, for this run and this segment only. */
+typedef struct {
+    ws_temp_centi_c_t target_centi_c; /**< Ignored when @ref clear is set. */
+    uint8_t clear; /**< 1 = back to the target of the profile. */
+    uint8_t reserved;
+    ws_actor_t actor;
+} ws_override_setpoint_cmd_t;
+
+/** @brief PID gains in thousandths. The output is permille of duty, the error is in C. */
+typedef struct {
+    uint32_t kp_milli; /**< permille per C */
+    uint32_t ki_milli; /**< permille per C and second */
+    uint32_t kd_milli; /**< permille per (C per second) */
+} ws_pid_gains_t;
+
+typedef struct {
+    ws_pid_gains_t gains;
+    uint16_t window_ms; /**< Heater control window. */
+    ws_actor_t actor;
+} ws_set_control_settings_cmd_t;
+
 typedef struct {
     uint8_t profile_id;
     uint8_t segment_count; /**< Heating segments; the cool phase comes on top. */
     ws_actor_t actor;
+    uint8_t tuning; /**< 1 = PID gains may change during this run. */
+    uint8_t reserved[3];
     ws_temp_centi_c_t start_centi_c;
     ws_time_ms_t event_time_ms;
 } ws_run_started_msg_t;
@@ -270,6 +336,25 @@ typedef struct {
     ws_time_ms_t event_time_ms;
 } ws_run_aborted_msg_t;
 
+/** @brief Also ended by the next PhaseChanged, and by the end of the run. */
+typedef struct {
+    uint8_t profile_id;
+    uint8_t segment_index;
+    uint8_t active; /**< 0 = the target of the profile applies again. */
+    uint8_t reserved;
+    ws_temp_centi_c_t target_centi_c; /**< The target that applies now. */
+    ws_actor_t actor;
+    uint16_t reserved2;
+    ws_time_ms_t event_time_ms;
+} ws_setpoint_overridden_msg_t;
+
+typedef struct {
+    ws_pid_gains_t gains;
+    uint16_t window_ms;
+    ws_actor_t actor;
+    ws_time_ms_t event_time_ms;
+} ws_control_settings_changed_msg_t;
+
 /** @brief ProfileSelected and ProfileSaved. */
 typedef struct {
     uint8_t profile_id;
@@ -281,7 +366,7 @@ typedef struct {
 /** @brief The answer to a refused command; carries that command's correlation id. */
 typedef struct {
     const char *command; /**< Static literal command name. */
-    uint8_t error; /**< ws_oven_control_err_t */
+    uint8_t error; /**< Error code of the system named in the header's source. */
     uint8_t reserved;
     ws_actor_t actor;
     ws_time_ms_t event_time_ms;
@@ -311,12 +396,20 @@ _Static_assert(sizeof(ws_heater_window_msg_t) <= WS_SAFETY_MONITOR_QUEUE_PAYLOAD
                "ws_heater_window_msg_t exceeds safety_monitor 32 B queue budget");
 _Static_assert(sizeof(ws_health_changed_msg_t) <= WS_SAFETY_MONITOR_QUEUE_PAYLOAD,
                "ws_health_changed_msg_t exceeds safety_monitor 32 B queue budget");
+_Static_assert(sizeof(ws_set_safety_limits_cmd_t) <= WS_SAFETY_MONITOR_QUEUE_PAYLOAD,
+               "ws_set_safety_limits_cmd_t exceeds safety_monitor 32 B queue budget");
 _Static_assert(sizeof(ws_save_profile_cmd_t) <= WS_OVEN_CONTROL_QUEUE_PAYLOAD,
                "ws_save_profile_cmd_t exceeds oven_control 128 B queue budget");
 _Static_assert(sizeof(ws_profile_cmd_t) <= WS_OVEN_CONTROL_QUEUE_PAYLOAD,
                "ws_profile_cmd_t exceeds oven_control 128 B queue budget");
 _Static_assert(sizeof(ws_abort_run_cmd_t) <= WS_OVEN_CONTROL_QUEUE_PAYLOAD,
                "ws_abort_run_cmd_t exceeds oven_control 128 B queue budget");
+_Static_assert(sizeof(ws_override_setpoint_cmd_t) <= WS_OVEN_CONTROL_QUEUE_PAYLOAD,
+               "ws_override_setpoint_cmd_t exceeds oven_control 128 B queue budget");
+_Static_assert(sizeof(ws_set_control_settings_cmd_t) <= WS_OVEN_CONTROL_QUEUE_PAYLOAD,
+               "ws_set_control_settings_cmd_t exceeds oven_control 128 B queue budget");
+_Static_assert(sizeof(ws_safety_limits_changed_msg_t) <= WS_OVEN_CONTROL_EVENT_PAYLOAD,
+               "ws_safety_limits_changed_msg_t exceeds oven_control 32 B event budget");
 _Static_assert(sizeof(ws_temp_sample_msg_t) <= WS_OVEN_CONTROL_EVENT_PAYLOAD,
                "ws_temp_sample_msg_t exceeds oven_control 32 B event budget");
 _Static_assert(sizeof(ws_fault_event_t) <= WS_OVEN_CONTROL_EVENT_PAYLOAD,
@@ -327,6 +420,10 @@ _Static_assert(sizeof(ws_phase_changed_msg_t) <= 32u, "ws_phase_changed_msg_t ex
 _Static_assert(sizeof(ws_run_completed_msg_t) <= 32u, "ws_run_completed_msg_t exceeds 32 B");
 _Static_assert(sizeof(ws_profile_event_t) <= 32u, "ws_profile_event_t exceeds 32 B");
 _Static_assert(sizeof(ws_run_aborted_msg_t) <= 32u, "ws_run_aborted_msg_t exceeds 32 B");
+_Static_assert(sizeof(ws_setpoint_overridden_msg_t) <= 32u, "ws_setpoint_overridden_msg_t > 32 B");
+_Static_assert(sizeof(ws_control_settings_changed_msg_t) <= 32u,
+               "ws_control_settings_changed_msg_t exceeds 32 B");
+_Static_assert(sizeof(ws_temp_cal_changed_msg_t) <= 32u, "ws_temp_cal_changed_msg_t exceeds 32 B");
 _Static_assert(sizeof(ws_command_rejected_msg_t) <= 32u, "ws_command_rejected_msg_t exceeds 32 B");
 
 /** @brief Bounds-checked byte copy for fixed-size bus payloads (avoids unsafe memcpy). */

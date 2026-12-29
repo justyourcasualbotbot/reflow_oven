@@ -51,14 +51,38 @@
 #define WS_CFG_PROFILE_COOL_DONE_CENTI_C 5000
 #define WS_CFG_PROFILE_COOL_TIMEOUT_MS 3600000u
 
-/* A valid profile must not ask for something that trips the safety monitor. This holds for an
- * uncalibrated sensor: F4 also checks the raw reading, so with a calibration offset below -30 C a
- * 250 C target trips it and the run aborts. */
-#if WS_CFG_PROFILE_MAX_TARGET_CENTI_C >= WS_CFG_SAFETY_MAX_TEMP_CENTI_C
-#error "profile target limit must stay below the F4 overtemp trip"
+/* Closed-loop control. The PID gains are PROVISIONAL: they come from a simulated oven. Tune them on
+ * the dummy load (P3.S4.T1) and again in the real oven (P5.S4.T2). Unit: 1/1000. */
+#define WS_CFG_CONTROL_PERIOD_MS 1000u
+#define WS_CFG_PID_KP_MILLI 40000u /* 40 permille of duty per C */
+#define WS_CFG_PID_KI_MILLI 200u /* 0.2 permille per C and second */
+#define WS_CFG_PID_KD_MILLI 100000u /* 100 permille per C/s */
+#define WS_CFG_CONTROL_WINDOW_MIN_MS 1000u
+#define WS_CFG_CONTROL_WINDOW_MAX_MS 5000u
+
+/* A user may only make the safety limits stricter (lead decision, 2026-12-30). The configured
+ * values above are the loosest; these are the strictest that still leave a usable oven. */
+#define WS_CFG_SAFETY_FLOOR_MAX_TEMP_CENTI_C 15000
+#define WS_CFG_SAFETY_FLOOR_RUNAWAY_CENTI_C_PER_MIN 12000
+#define WS_CFG_SAFETY_FLOOR_STALE_TIMEOUT_MS 500u /* 5 missed samples */
+
+/* A valid profile must not ask for something that trips the safety monitor, so the profile limits
+ * follow the safety limits at this distance. F4 also checks the raw reading: a calibration offset
+ * of -10 C, the most allowed, takes 10 C off the temperature margin. */
+#define WS_CFG_PROFILE_TEMP_MARGIN_CENTI_C 3000
+#define WS_CFG_PROFILE_RAMP_MARGIN_CENTI_C_PER_S 100
+
+#if WS_CFG_PROFILE_MAX_TARGET_CENTI_C >                                                            \
+    (WS_CFG_SAFETY_MAX_TEMP_CENTI_C - WS_CFG_PROFILE_TEMP_MARGIN_CENTI_C)
+#error "profile target limit must keep its margin to the F4 trip"
 #endif
-#if (WS_CFG_PROFILE_MAX_RAMP_CENTI_C_PER_S * 60) >= WS_CFG_SAFETY_RUNAWAY_CENTI_C_PER_MIN
-#error "profile ramp limit must stay below the F3 runaway trip"
+#if (WS_CFG_PROFILE_MAX_RAMP_CENTI_C_PER_S + WS_CFG_PROFILE_RAMP_MARGIN_CENTI_C_PER_S) * 60 >      \
+    WS_CFG_SAFETY_RUNAWAY_CENTI_C_PER_MIN
+#error "profile ramp limit must keep its margin to the F3 trip"
+#endif
+#if (3u * WS_CFG_CONTROL_PERIOD_MS) > WS_CFG_HEATER_COMMAND_TIMEOUT_MS ||                          \
+    WS_CFG_HEATER_COMMAND_TIMEOUT_MS >= WS_CFG_SAFETY_OUTPUT_TIMEOUT_MS
+#error "two missed control updates must not trip, and the heater timeout must act before F5"
 #endif
 
 #endif /* WS_APP_CFG_H */

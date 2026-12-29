@@ -77,6 +77,52 @@ static void s_update_health(ws_temp_sampling_t *sys, ws_health_t state, const ch
     }
 }
 
+static void s_answer(ws_temp_sampling_t *sys, const char *type, uint32_t correlation_id,
+                     const void *payload, uint16_t len)
+{
+    const ws_msg_header_t hdr = {
+        .type = type,
+        .source = k_system_name,
+        .correlation_id = correlation_id,
+    };
+    (void)ws_bus_publish(sys->cfg.bus, &hdr, payload, len);
+}
+
+static void s_handle_set_cal(ws_temp_sampling_t *sys, const ws_msg_header_t *hdr,
+                             const uint8_t *buf, uint16_t len)
+{
+    ws_set_temp_cal_cmd_t cmd = { 0 };
+    ws_temp_sampling_err_t refusal = WS_TEMP_SAMPLING_OK;
+    if (len != (uint16_t)sizeof(cmd) || !ws_copy_bytes(&cmd, sizeof(cmd), buf, sizeof(cmd))) {
+        cmd.actor.role = (uint8_t)WS_ROLE_SYSTEM; /* it does not say who sent it */
+        refusal = WS_TEMP_SAMPLING_BAD_COMMAND;
+    } else if (sys->cfg.settings_locked != NULL &&
+               sys->cfg.settings_locked(sys->cfg.settings_locked_ctx)) {
+        refusal = WS_TEMP_SAMPLING_SETTINGS_LOCKED;
+    } else if (cmd.cal_offset_centi_c < -WS_TEMP_CAL_LIMIT_CENTI_C ||
+               cmd.cal_offset_centi_c > WS_TEMP_CAL_LIMIT_CENTI_C) {
+        refusal = WS_TEMP_SAMPLING_CAL_OUT_OF_RANGE;
+    }
+    if (refusal != WS_TEMP_SAMPLING_OK) {
+        const ws_command_rejected_msg_t msg = {
+            .command = WS_CMD_SET_TEMP_CAL,
+            .error = (uint8_t)refusal,
+            .actor = cmd.actor,
+            .event_time_ms = s_now_ms(sys),
+        };
+        s_answer(sys, WS_EVT_COMMAND_REJECTED, hdr->correlation_id, &msg, (uint16_t)sizeof(msg));
+        return;
+    }
+    sys->cfg.cal_offset_centi_c = cmd.cal_offset_centi_c;
+    s_reset_filter(sys);
+    const ws_temp_cal_changed_msg_t msg = {
+        .cal_offset_centi_c = cmd.cal_offset_centi_c,
+        .actor = cmd.actor,
+        .event_time_ms = s_now_ms(sys),
+    };
+    s_answer(sys, WS_EVT_TEMP_CAL_CHANGED, hdr->correlation_id, &msg, (uint16_t)sizeof(msg));
+}
+
 static void s_drain_inbound(ws_temp_sampling_t *sys)
 {
     for (;;) {
@@ -88,15 +134,8 @@ static void s_drain_inbound(ws_temp_sampling_t *sys)
         if (WS_FAILED(err)) {
             break;
         }
-        if (hdr.type != NULL && strcmp(hdr.type, WS_CMD_SET_TEMP_CAL) == 0 &&
-            len == (uint16_t)sizeof(ws_set_temp_cal_cmd_t)) {
-            ws_set_temp_cal_cmd_t cmd = { 0 };
-            if (ws_copy_bytes(&cmd, sizeof(cmd), buf, sizeof(cmd)) &&
-                cmd.cal_offset_centi_c >= -WS_TEMP_CAL_LIMIT_CENTI_C &&
-                cmd.cal_offset_centi_c <= WS_TEMP_CAL_LIMIT_CENTI_C) {
-                sys->cfg.cal_offset_centi_c = cmd.cal_offset_centi_c;
-                s_reset_filter(sys);
-            }
+        if (hdr.type != NULL && strcmp(hdr.type, WS_CMD_SET_TEMP_CAL) == 0) {
+            s_handle_set_cal(sys, &hdr, buf, len);
         }
     }
 }

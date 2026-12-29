@@ -113,6 +113,7 @@ static void s_enter_segment(ws_profile_engine_t *eng, uint8_t index, ws_temp_cen
     eng->segment_index = index;
     eng->segment_start_ms = now_ms;
     eng->holding = false;
+    eng->overridden = false;
     eng->ramp_ms = 0u;
     if (s_cooling(eng)) {
         eng->setpoint_centi_c = eng->limits.cool_done_centi_c;
@@ -206,6 +207,48 @@ ws_profile_step_t ws_profile_engine_step(ws_profile_engine_t *eng, ws_temp_centi
     }
     s_enter_segment(eng, (uint8_t)(eng->segment_index + 1u), seg->target_centi_c, now_ms);
     return WS_PROFILE_STEP_SEGMENT_CHANGED;
+}
+
+static ws_oven_control_error_t s_no_heating_segment(const char *source)
+{
+    return WS_ERR(ws_oven_control_error_t, WS_OVEN_CONTROL_RUN_STATE_CONFLICT,
+                  WS_SEVERITY_RECOVERABLE, "nothing to override now", source);
+}
+
+ws_oven_control_error_t ws_profile_engine_override(ws_profile_engine_t *eng,
+                                                   ws_temp_centi_c_t target_centi_c,
+                                                   ws_temp_centi_c_t temp_centi_c,
+                                                   ws_time_ms_t now_ms)
+{
+    if (!ws_profile_engine_wants_heat(eng)) {
+        return s_no_heating_segment("profile_engine.override");
+    }
+    if (target_centi_c <= eng->limits.cool_done_centi_c ||
+        target_centi_c > eng->limits.max_target_centi_c) {
+        return WS_ERR(ws_oven_control_error_t, WS_OVEN_CONTROL_VALUE_OUT_OF_RANGE,
+                      WS_SEVERITY_RECOVERABLE, "override target is outside the limits",
+                      "profile_engine.override");
+    }
+    ws_profile_segment_t *seg = &eng->profile.segments[eng->segment_index];
+    const ws_temp_centi_c_t original =
+        eng->overridden ? eng->profile_target_centi_c : seg->target_centi_c;
+    seg->target_centi_c = target_centi_c;
+    s_enter_segment(eng, eng->segment_index, temp_centi_c, now_ms);
+    eng->overridden = true;
+    eng->profile_target_centi_c = original;
+    return WS_ERR_OK(ws_oven_control_error_t);
+}
+
+ws_oven_control_error_t ws_profile_engine_clear_override(ws_profile_engine_t *eng,
+                                                         ws_temp_centi_c_t temp_centi_c,
+                                                         ws_time_ms_t now_ms)
+{
+    if (!ws_profile_engine_wants_heat(eng) || !eng->overridden) {
+        return s_no_heating_segment("profile_engine.clear_override");
+    }
+    eng->profile.segments[eng->segment_index].target_centi_c = eng->profile_target_centi_c;
+    s_enter_segment(eng, eng->segment_index, temp_centi_c, now_ms);
+    return WS_ERR_OK(ws_oven_control_error_t);
 }
 
 void ws_profile_engine_abort(ws_profile_engine_t *eng)

@@ -312,7 +312,7 @@ static void test_scattered_spikes_never_become_valid(void)
 static void test_sample_carries_the_uncalibrated_temperature(void)
 {
     ws_temp_sampling_cfg_t cfg = s_sys.cfg;
-    cfg.cal_offset_centi_c = -5000;
+    cfg.cal_offset_centi_c = -1000;
     ws_temp_sample_msg_t msg = { 0 };
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_setup(&s_sys, &cfg)));
     TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->initialize(&s_sys, NULL, NULL, 0u)));
@@ -320,7 +320,7 @@ static void test_sample_carries_the_uncalibrated_temperature(void)
     s_reader.tc_centi_c = 32500;
     TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
     TEST_ASSERT_TRUE(s_pop_sample(&msg));
-    TEST_ASSERT_EQUAL_INT32(27500, msg.temp_centi_c);
+    TEST_ASSERT_EQUAL_INT32(31500, msg.temp_centi_c);
     TEST_ASSERT_EQUAL_INT32(32500, msg.raw_temp_centi_c);
 }
 
@@ -354,7 +354,7 @@ static void test_initialize_again_keeps_the_calibration_command_working(void)
         TEST_ASSERT_TRUE(WS_OK(vt->start(&s_sys)));
         TEST_ASSERT_EQUAL_INT(WS_SYSTEM_INVALID_STATE, vt->initialize(&s_sys, &cfg, NULL, 0u).code);
         TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
-        TEST_ASSERT_NOT_EQUAL_INT32(4000, ws_temp_sampling_cal_offset(&s_sys));
+        TEST_ASSERT_NOT_EQUAL_INT32(400, ws_temp_sampling_cal_offset(&s_sys));
 
         const ws_set_temp_cal_cmd_t cmd = { .cal_offset_centi_c = i * 25 };
         TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &hdr, &cmd, (uint16_t)sizeof(cmd))));
@@ -362,7 +362,7 @@ static void test_initialize_again_keeps_the_calibration_command_working(void)
         TEST_ASSERT_EQUAL_INT32(i * 25, ws_temp_sampling_cal_offset(&s_sys));
 
         /* Never read before the stop, so it must not be applied after the restart. */
-        const ws_set_temp_cal_cmd_t late = { .cal_offset_centi_c = 4000 };
+        const ws_set_temp_cal_cmd_t late = { .cal_offset_centi_c = 400 };
         TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &hdr, &late, (uint16_t)sizeof(late))));
         TEST_ASSERT_TRUE(WS_OK(vt->stop(&s_sys)));
     }
@@ -404,6 +404,76 @@ static void test_inbound_queue_8x16_drop_oldest(void)
     TEST_ASSERT_EQUAL_INT32(2800, msg.temp_centi_c); /* 25.00 + 3.00 C offset */
 }
 
+static bool s_locked;
+
+static bool s_is_locked(void *ctx)
+{
+    TEST_ASSERT_EQUAL_PTR(&s_locked, ctx);
+    return s_locked;
+}
+
+/** Send a calibration command and return the type of its answer. */
+static const char *s_calibrate(const void *cmd, uint16_t len, void *answer, uint16_t size)
+{
+    const ws_msg_header_t cmd_hdr = {
+        .type = WS_CMD_SET_TEMP_CAL,
+        .source = "test_settings",
+        .correlation_id = 77u,
+    };
+    ws_msg_header_t hdr = { 0 };
+    uint16_t got = 0u;
+    while (WS_OK(ws_bus_receive(&s_obs_queue, &hdr, (uint8_t[32]){ 0 }, 32u, &got))) {
+    }
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_publish(&s_bus, &cmd_hdr, cmd, len)));
+    TEST_ASSERT_TRUE(WS_OK(ws_temp_sampling_step(&s_sys, NULL)));
+    TEST_ASSERT_TRUE(WS_OK(ws_bus_receive(&s_obs_queue, &hdr, answer, size, &got)));
+    TEST_ASSERT_EQUAL_UINT16(size, got);
+    TEST_ASSERT_EQUAL_UINT32(77u, hdr.correlation_id);
+    TEST_ASSERT_EQUAL_STRING("temp_sampling", hdr.source);
+    return hdr.type;
+}
+
+static void s_expect_refused(const void *cmd, uint16_t len, ws_temp_sampling_err_t error,
+                             uint8_t role)
+{
+    ws_command_rejected_msg_t msg = { 0 };
+    TEST_ASSERT_EQUAL_STRING(WS_EVT_COMMAND_REJECTED, s_calibrate(cmd, len, &msg, sizeof(msg)));
+    TEST_ASSERT_EQUAL_STRING(WS_CMD_SET_TEMP_CAL, msg.command);
+    TEST_ASSERT_EQUAL(error, msg.error);
+    TEST_ASSERT_EQUAL_UINT8(role, msg.actor.role);
+}
+
+static void test_every_calibration_command_is_answered(void)
+{
+    ws_temp_sampling_cfg_t cfg = s_sys.cfg;
+    cfg.settings_locked = s_is_locked;
+    cfg.settings_locked_ctx = &s_locked;
+    s_locked = false;
+    TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->initialize(&s_sys, &cfg, NULL, 0u)));
+    TEST_ASSERT_TRUE(WS_OK(s_sys.vtable->start(&s_sys)));
+
+    ws_set_temp_cal_cmd_t cmd = { .cal_offset_centi_c = 1000,
+                                  .actor = { .role = WS_ROLE_ADMIN, .account_id = 3u } };
+    ws_temp_cal_changed_msg_t done = { 0 };
+    for (int32_t sign = 1; sign >= -1; sign -= 2) { /* both limits are allowed */
+        cmd.cal_offset_centi_c = sign * 1000;
+        TEST_ASSERT_EQUAL_STRING(WS_EVT_TEMP_CAL_CHANGED,
+                                 s_calibrate(&cmd, sizeof(cmd), &done, sizeof(done)));
+        TEST_ASSERT_EQUAL_INT32(sign * 1000, done.cal_offset_centi_c);
+        TEST_ASSERT_EQUAL_UINT8(3u, done.actor.account_id);
+    }
+
+    cmd.cal_offset_centi_c = 1001;
+    s_expect_refused(&cmd, sizeof(cmd), WS_TEMP_SAMPLING_CAL_OUT_OF_RANGE, WS_ROLE_ADMIN);
+    cmd.cal_offset_centi_c = -1001;
+    s_expect_refused(&cmd, sizeof(cmd), WS_TEMP_SAMPLING_CAL_OUT_OF_RANGE, WS_ROLE_ADMIN);
+    s_expect_refused(&cmd, 1u, WS_TEMP_SAMPLING_BAD_COMMAND, WS_ROLE_SYSTEM);
+    s_locked = true; /* a run is active */
+    cmd.cal_offset_centi_c = 0;
+    s_expect_refused(&cmd, sizeof(cmd), WS_TEMP_SAMPLING_SETTINGS_LOCKED, WS_ROLE_ADMIN);
+    TEST_ASSERT_EQUAL_INT32(-1000, ws_temp_sampling_cal_offset(&s_sys));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -413,6 +483,7 @@ int main(void)
     RUN_TEST(test_scattered_spikes_never_become_valid);
     RUN_TEST(test_sample_carries_the_uncalibrated_temperature);
     RUN_TEST(test_inbound_queue_8x16_drop_oldest);
+    RUN_TEST(test_every_calibration_command_is_answered);
     RUN_TEST(test_initialize_takes_a_config_and_refuses_what_it_cannot_apply);
     RUN_TEST(test_initialize_again_keeps_the_calibration_command_working);
     return UNITY_END();

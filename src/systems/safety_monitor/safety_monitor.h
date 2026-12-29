@@ -24,6 +24,9 @@
  * Faults that need ResetFault survive an app restart (setup, initialize, start). They live in RAM,
  * so an MCU reset still clears them.
  *
+ * SetSafetyLimits may make F2, F3 and F4 stricter than the configuration, never looser (lead
+ * decision, 2026-12-30). A new configuration in setup() or initialize() undoes it.
+ *
  * Shares ZERO mutable state with oven_control or temp_sampling. Communicates
  * exclusively via ws-bus (8 x 32 B DropOldest inbound queue) and forces the
  * heater output OFF directly through its injected force_output_off callback.
@@ -53,6 +56,9 @@ typedef enum {
     WS_SAFETY_OK = 0,
     WS_SAFETY_BAD_CONFIG,
     WS_SAFETY_NOT_RUNNING,
+    WS_SAFETY_BAD_COMMAND, /**< Payload has the wrong size. */
+    WS_SAFETY_LIMIT_OUT_OF_RANGE, /**< Looser than the configuration, or below the floor. */
+    WS_SAFETY_SETTINGS_LOCKED, /**< A run is active. */
 } ws_safety_err_t;
 WS_ERROR_TYPE(ws_safety_err_t, ws_safety_error_t);
 
@@ -66,7 +72,13 @@ typedef struct {
     ws_safety_release_fn_t release_output;
     void *release_output_ctx;
 
-    /* Tier-2 configurable safety thresholds (project_understanding.md §12). */
+    /** While this returns true, SetSafetyLimits is refused. It has no say in any trip.
+     *  Optional: NULL never locks. */
+    bool (*settings_locked)(void *ctx);
+    void *settings_locked_ctx;
+    ws_safety_limits_t limit_floor; /**< The strictest limits SetSafetyLimits accepts. */
+
+    /* The three limits a user may tighten (project_understanding.md §12). */
     ws_temp_centi_c_t max_temp_centi_c; /**< F4 overtemp threshold in C * 100. */
     ws_temp_centi_c_t max_runaway_slope_centi_c_per_min; /**< F3 runaway slope in C*100 / min. */
     uint32_t runaway_window_ms; /**< F3 min elapsed window (ms) for slope calculation. */
@@ -87,7 +99,8 @@ typedef struct {
 
 typedef struct {
     const ws_isystem_t *vtable;
-    ws_safety_cfg_t cfg;
+    ws_safety_cfg_t cfg; /**< The limits in here are the ones in force. */
+    ws_safety_limits_t ceiling; /**< The configured limits: no command can go above them. */
     bool initialized;
     bool running;
 
@@ -158,6 +171,9 @@ ws_safety_error_t ws_safety_monitor_step(ws_safety_monitor_t *sys);
 
 /** @brief True when running, no fault is active, and the latest sample was valid. */
 bool ws_safety_monitor_is_output_allowed(const ws_safety_monitor_t *sys);
+
+/** @brief The user-adjustable limits in force. */
+ws_safety_limits_t ws_safety_monitor_limits(const ws_safety_monitor_t *sys);
 
 /** @brief True if the specific fault code is currently active. */
 bool ws_safety_monitor_is_fault_active(const ws_safety_monitor_t *sys, ws_fault_code_t code);
