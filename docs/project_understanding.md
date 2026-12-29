@@ -62,9 +62,9 @@ Bus-mediated pub/sub (base §4–§5): systems know data, never each other's beh
 
 ### 3.2 Event / command catalog (draft — names normative)
 
-**Events (past tense, broadcast):** `TemperatureSampled` (°C ×100, validity, timestamp) · `PhaseChanged` (segment index, phase label) · `RunStarted` (profile id, actor) · `RunCompleted` (profile id, peak temperature, duration) · `RunAborted` (actor, reason, fault code) · `SetpointOverridden` (value, actor, session-scoped) · `FaultRaised` / `FaultCleared` (code, severity) · `ProfileSelected` / `ProfileSaved` / `ProfileDeleted` / `ProfileListChanged` · `LogFinalized` (run file ref) · `UserSignedIn` / `UserSignedOut` (role) · `CardMounted` / `CardRemoved` · `LinkStatusChanged` (transport, state) · `HealthChanged` (system, status) · `CommandRejected` (command, error code, actor; answers a refused command with its correlation id).
+**Events (past tense, broadcast):** `TemperatureSampled` (°C ×100, validity, timestamp) · `PhaseChanged` (segment index, phase label) · `RunStarted` (profile id, actor) · `RunCompleted` (profile id, peak temperature, duration) · `RunAborted` (actor, reason, fault code) · `SetpointOverridden` (target, actor; ends with the segment) · `FaultRaised` / `FaultCleared` (code, severity) · `ProfileSelected` / `ProfileSaved` / `ProfileDeleted` / `ProfileListChanged` · `LogFinalized` (run file ref) · `UserSignedIn` / `UserSignedOut` (role) · `CardMounted` / `CardRemoved` · `LinkStatusChanged` (transport, state) · `HealthChanged` (system, status) · `CommandRejected` (command, error code of the system in the header's source, actor; answers a refused command with its correlation id) · `HeaterWindowUpdated` (on/off, duty) · `ControlSettingsChanged` / `SafetyLimitsChanged` / `TempCalChanged` (new values, actor).
 
-**Commands (imperative, single handler, correlation id where answered):** `StartRun` (profile id, actor) → `RunStarted`/error · `AbortRun` (actor) · `SelectProfile` (id, actor) · `OverrideSetpoint` (°C ×100, actor) · `SaveProfile` (record, actor) · `DeleteProfile` (id, actor) · `ClearFault` / `ResetFault` (code, actor) · `GetStatus` (actor) · `SignIn` / `SignOut` (account, PIN) · `CreateAccount` / `DeleteAccount` (actor, target) · `UpdateSettings` (section, fields, actor) · `DeleteRunLog` (id, actor). Request/response is a pattern over the bus with correlation ids (base §5) — no second channel.
+**Commands (imperative, single handler, correlation id where answered):** `StartRun` (profile id, tuning flag, actor) → `RunStarted`/error · `AbortRun` (actor) · `SelectProfile` (id, actor) · `OverrideSetpoint` (°C ×100 or clear, actor) · `SaveProfile` (record, actor) · `DeleteProfile` (id, actor) · `ClearFault` / `ResetFault` (code, actor) · `GetStatus` (actor) · `SignIn` / `SignOut` (account, PIN) · `CreateAccount` / `DeleteAccount` (actor, target) · `UpdateSettings` = `SetControlSettings` / `SetSafetyLimits` / `SetTempCalOffset` (one per owning system) · `DeleteRunLog` (id, actor). Request/response is a pattern over the bus with correlation ids (base §5) — no second channel.
 
 ### 3.3 Per-system execution decisions (embedded_system_spec §5, §12)
 
@@ -189,9 +189,9 @@ Lifecycle (every system): `INIT_FAILED`, `CONFIG_INVALID`, `BUS_OVERFLOW`, `TIME
 
 | System | Codes (initial) |
 |---|---|
-| `temp_sampling` | `SENSOR_OPEN`, `SENSOR_SHORT`, `SENSOR_NOISE`, `SPI_COMM` |
-| `oven_control` | `PROFILE_INVALID`, `PROFILE_OUT_OF_RANGE`, `RUN_STATE_CONFLICT`, `SENSOR_NOT_READY`, `HEAT_NOT_ALLOWED`, `BAD_COMMAND`, `OUTPUT_FAULT` (`OUTPUT_FAULT` arrives with `P3.S2.T2`) |
-| `safety_monitor` | `RUNAWAY_DETECTED`, `OVERTEMP`, `SENSOR_STALE`, `OUTPUT_TIMEOUT`, `NO_TEMP_RISE`, `UNCOMMANDED_HEAT` |
+| `temp_sampling` | `SENSOR_OPEN`, `SENSOR_SHORT`, `SENSOR_NOISE`, `SPI_COMM`, `CAL_OUT_OF_RANGE`, `SETTINGS_LOCKED`, `BAD_COMMAND` |
+| `oven_control` | `PROFILE_INVALID`, `PROFILE_OUT_OF_RANGE`, `RUN_STATE_CONFLICT`, `SENSOR_NOT_READY`, `HEAT_NOT_ALLOWED`, `BAD_COMMAND`, `VALUE_OUT_OF_RANGE`, `NOT_PERMITTED`; as the reason of `RunAborted`: `OUTPUT_FAULT`, `OUTPUT_INHIBITED` |
+| `safety_monitor` | `RUNAWAY_DETECTED`, `OVERTEMP`, `SENSOR_STALE`, `OUTPUT_TIMEOUT`, `NO_TEMP_RISE`, `UNCOMMANDED_HEAT`, `LIMIT_OUT_OF_RANGE`, `SETTINGS_LOCKED`, `BAD_COMMAND` |
 | `profile_store` | `PROFILE_CORRUPT`, `STORAGE_FULL`, `WRITE_FAILED` |
 | `run_logger` | `LOG_WRITE_FAILED`, `LOG_CHECK_FAILED`, `INDEX_CORRUPT` |
 | `access_control` | `AUTH_FAILED`, `PERMISSION_DENIED`, `ACCOUNT_EXISTS`, `ACCOUNT_MISSING` |
@@ -222,7 +222,7 @@ Lib names carry the language per base §8 (`ws-<name>-<language>` — full examp
 
 **Behavior contracts:** every mutation is a command through the bus (never direct writes to another system's data); role gating appears at the command layer (GUI mirrors it); live views coalesce to render cadence; **a run only starts after a signed-off pre-run check**: storage mounted, SD integrity check passed (write/read-back), free space ≥ expected run log size (computed from the profile's duration + reserve), sensor valid, no active fault — any failure refuses the run with a named fault (`STORAGE_LOW`, `LOG_CHECK_FAILED`, `SENSOR_*`), it never half-starts; the **low-space warning** (settable limit, Tier-2) is raised at **every** run start while free space is below the limit — it re-fires even after being cleared, until the space is resolved; override is session-scoped and visibly marked on the Run screen.
 
-**Tier-2 config whitelist (user-settable via Settings):** PID `Kp/Ki/Kd`; thermocouple calibration offset (°C ×100); control window length (1–5 s); safety thresholds (max temp, runaway slope °C/min, sensor-stale timeout); **storage low-space warning limit**; display brightness/timeout. Everything else is developer-tier config.
+**Tier-2 config whitelist (user-settable via Settings):** PID `Kp/Ki/Kd`; thermocouple calibration offset (°C ×100, within ±10 °C); control window length (1–5 s); safety thresholds (max temp, runaway slope °C/min, sensor-stale timeout), only stricter than the build; **storage low-space warning limit**; display brightness/timeout. Everything else is developer-tier config.
 
 ## 13. Phased-Plan Table Rows (doc 5 decomposes these)
 
@@ -264,5 +264,10 @@ Cross-cutting every phase: role-aware contracts (actor fields + permission seams
   3. **Slow oven:** a hold starts once the oven is within 5 °C of the target; 120 s late at any target aborts the run with the heater off.
   4. **End of run:** the heater is off for the whole cool phase and the run completes at 50 °C; after 60 min of cooling it is reported as aborted.
   5. **Default profile outside the limits (2026-12-30):** it cannot be selected or started (`PROFILE_OUT_OF_RANGE`), and the user gets a warning that a default profile is set outside the allowed range (`oven_control` health is `DEGRADED`). A selection the limits no longer allow is cleared. The other profiles keep working.
+- **2026-12-30 Control Decisions (RATIFIED by Lead, `P3.S2.T2`):**
+  1. **Override:** changes the target of the current heating segment only. The next segment uses its own target again, and all time limits still apply.
+  2. **Safety limits:** a user may only make them stricter than the build (280 °C, 240 °C/min, 1 s). Profile limits follow at today's distance (30 °C, 1 °C/s), so a profile that no longer fits is blocked with the warning. Strictest accepted values, chosen by the agent to keep the oven usable: 150 °C, 120 °C/min, 0.5 s.
+  3. **Calibration offset:** within ±10 °C.
+  4. **Settings during a run:** refused. Exception: in a tuning run, which only an admin can start, an admin may change the PID gains.
 - **KiCad wrapper:** ungoverned spike, **no Python anywhere** (lead decision) — native agent access or a C++ wrapper; flash/debug automation likewise runs through OpenOCD driven from C++. If the wrapper becomes a governed tool it binds `cpp23_tech_spec.md` (delta confirmation).
 - **Phase names:** a profile holds `preheat`, `soak` and `reflow` segments. `cool` is added to every run by the engine and cannot be stored, so no profile can leave it out.

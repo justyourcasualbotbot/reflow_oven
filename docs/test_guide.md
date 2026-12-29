@@ -11,6 +11,7 @@
 | `scripts/test.sh` | Automated host tier: Unity suites (`host-debug`, `host-release`, `host-disco-debug`, and `host-asan` with memory-error checks). |
 | `scripts/test.sh --sim` | **Interactive host simulator (`reflow_sim`)** — live REPL over the real Phase 0 stack + fake STM32F746 HAL. |
 | `scripts/test.sh --sim-demo` | **Guided host simulation walkthrough** — prints all 7 observable scenarios end-to-end. |
+| `scripts/test.sh --sim-run [args]` | **Reflow run on a simulated oven** — the real application, printed as a live curve (S3-SIM-1). |
 | `scripts/test.sh --on-target` | Probes ST-Link via OpenOCD and flashes `target-debug` when a board is attached. |
 
 ---
@@ -167,3 +168,25 @@ Full step-by-step measurement table lives in `hardware/notes/bringup_sensing.md`
   2. Pinch the probe tip: `tc` rises within a few seconds. `cjc` stays about the same.
 - **How to break it:** unplug the thermocouple. `state=OPEN` appears and `faults=0x0022` latches. Plug it back in: `state=VALID` returns and the fault stays latched until RESET. It may change to `0x002A`: the contact bounces while you push the plug in, so a garbled reading adds `SENSOR_NOISE` (`0x0008`). That is correct as long as `state=VALID` comes back and stays.
 - **Fails if:** `state=NOISE` or `state=SPI_COMM` appears while the probe is left alone, or the temperature differs from what the previous firmware showed.
+
+### S3-SIM-1: Reflow Runs on a Simulated Oven (`P3.S2.T2`)
+
+The real application runs against a simulated oven: fake thermocouple readings in, the SSR pin out.
+
+- **How to run:** `scripts/test.sh --sim-run sac305`, then `scripts/test.sh --sim-run sn63`.
+- **What to expect:** the oven (`*`) follows the setpoint (`|`) through preheat, soak and reflow, peaks within 5 °C of the target (240 °C or 210 °C), and then cools with `duty=  0%`. The run ends with `RunCompleted` and `SSR is OFF.`
+- **How to break it** (each must print `RunAborted` and end with `SSR is OFF.`):
+  1. `scripts/test.sh --sim-run sac305 button=100`: the abort button.
+  2. `scripts/test.sh --sim-run sac305 open=100`: a broken thermocouple wire.
+  3. `scripts/test.sh --sim-run sac305 fallout=20`: the probe falls out and reads the room.
+  4. `scripts/test.sh --sim-run sac305 stall=60`: the main loop hangs; the SSR must be OFF 4 s later.
+- **Also try:** `scripts/test.sh --sim-run sac305 override=200:245` runs soak at 245 °C, and reflow then returns to its own 240 °C.
+
+### S3-HW-4: Boot Regression with `oven_control` (`P3.S2.T2`, SELV bench only)
+
+Nothing on the board can start a run yet, so the heater must stay OFF throughout.
+
+- **How to run:** `scripts/build.sh target-debug`, `scripts/flash.sh target-debug`, `scripts/monitor.sh`, then press RESET.
+- **What to expect:** the usual 1 Hz sensing line with `state=VALID faults=0x0000 ssr=OFF`, and `D1` dark. Leave it for 10 minutes: no unexpected `last reset` line may appear.
+- **How to break it:** press `B1` a few times. Nothing changes, because there is no run to stop.
+- **Fails if:** `ssr=ON` or `phase=` ever appears, `D1` lights, or the board resets by itself.

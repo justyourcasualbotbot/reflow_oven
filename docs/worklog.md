@@ -321,3 +321,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/project_plan.md (contract for P3.S2.T2 under P3.S2.T1)
 - commit: see branch P3.S2.T1-profile-engine
 - notes: lead approved the merge to main (Gate 4). 2668138 moves one check from initialize to setup as the last review suggested; it was checked by its author and CI only. Open for P3.S2.T2: calibration offset limit, a new abort reason for an inhibited heater, and re-initializing `oven_control` when a setting changes a profile limit.
+
+## P3.S2.T2 — PID, heater window, override and Tier-2 settings
+- date: 2026-12-30
+- outcome: done-with-notes (all host gates pass; board check S3-HW-4 and lead approval pending, so the branch is not merged)
+- tests: 12/12 Unity suites on host-debug, host-release, host-disco-debug and host-asan; clang-tidy 0 findings; all target presets build (57 KiB flash, 8 KiB RAM); 121 deliberate faults were each caught by a test. The new `control_loop_test` runs the real application on a simulated oven
+- handoff: docs/project_plan.md (notes under P3.S2.T2), docs/test_guide.md (S3-SIM-1, S3-HW-4)
+- commit: see branch P3.S2.T2-control-loop
+- notes: `oven_control` now runs in the app and is part of the watchdog feed. The PID gains come from a simulated oven and must be tuned on the dummy load. `HeaterWindowUpdated` keeps saying ON through pauses shorter than 5 s at duty 0: every OFF restarts the rate-of-rise check (F3), so a loop switching between 0 and a little heat would have blinded it. The button is also sampled in the 20 ms heater interrupt, so a short tap is not missed. The calibration limit went from 50 to 10 C. There is no `scheduler.*`, because `heater_output` already owns the window.
