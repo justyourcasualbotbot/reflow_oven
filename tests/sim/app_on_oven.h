@@ -27,6 +27,13 @@ typedef struct {
     oven_plant_t oven;
     bool probe_open; /**< Broken wire. */
     bool probe_fell_out; /**< Reads the room instead of the oven. */
+    bool probe_short; /**< Wire touches ground. */
+    bool sensor_dead; /**< Every SPI transfer fails. */
+    bool noise_once; /**< The next reading is 65 C too high. */
+    bool spi_error_once; /**< The next SPI transfer fails. */
+    bool heater_stuck_on; /**< Welded SSR: heats whatever the pin says. */
+    float push_c_per_s; /**< Extra heat from nowhere, until the oven reaches push_until_c. */
+    float push_until_c;
     uint32_t ssr_on_ms; /**< How long the SSR pin has been ON. */
 } app_on_oven_t;
 
@@ -52,21 +59,36 @@ static inline void app_on_oven_pass_time(app_on_oven_t *sim, uint32_t ms)
         ws_timer_fake_advance_us((uint64_t)tick_ms * UINT64_C(1000));
         const bool on = ws_board_ssr_is_on();
         sim->ssr_on_ms += on ? tick_ms : 0u;
-        oven_plant_step(&sim->oven, on ? 1.0f : 0.0f, (float)tick_ms / 1000.0f);
+        const float dt_s = (float)tick_ms / 1000.0f;
+        oven_plant_step(&sim->oven, (on || sim->heater_stuck_on) ? 1.0f : 0.0f, dt_s);
+        if (sim->push_c_per_s > 0.0f && sim->oven.chamber_c < sim->push_until_c) {
+            sim->oven.chamber_c += sim->push_c_per_s * dt_s;
+            sim->oven.element_c += sim->push_c_per_s * dt_s;
+        }
     }
 }
 
 /** One turn of the main loop, as on the target. */
 static inline void app_on_oven_turn(app_on_oven_t *sim)
 {
-    const int32_t temp = sim->probe_fell_out ? 2500 : oven_plant_reading_centi_c(&sim->oven);
+    int32_t temp = sim->probe_fell_out ? 2500 : oven_plant_reading_centi_c(&sim->oven);
+    temp += sim->noise_once ? 6500 : 0;
     uint32_t frame = (((uint32_t)(temp / 25) & 0x3FFFu) << 18) | (400u << 4); /* cold end 25 C */
     if (sim->probe_open) {
         frame |= (1u << 16) | 1u;
     }
+    if (sim->probe_short) {
+        frame |= (1u << 16) | 2u;
+    }
     const uint8_t b[4] = { (uint8_t)(frame >> 24), (uint8_t)(frame >> 16), (uint8_t)(frame >> 8),
                            (uint8_t)frame };
-    ws_spi_fake_queue_rx(WS_BOARD_MAX31855_SPI, b, sizeof(b));
+    const bool spi_fails = sim->sensor_dead || sim->spi_error_once;
+    ws_spi_fake_set_bus_error(WS_BOARD_MAX31855_SPI, spi_fails);
+    if (!spi_fails) {
+        ws_spi_fake_queue_rx(WS_BOARD_MAX31855_SPI, b, sizeof(b));
+    }
+    sim->noise_once = false;
+    sim->spi_error_once = false;
     ws_app_step();
     app_on_oven_pass_time(sim, WS_CFG_TEMP_SAMPLE_PERIOD_MS);
 }

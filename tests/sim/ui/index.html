@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>reflow_oven simulator</title>
+  <!-- The page works without these fonts; it then uses the system's own. -->
+  <link rel="stylesheet" referrerpolicy="no-referrer" media="print" onload="this.media='all'"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body data-mode="dark">
+
+  <svg width="0" height="0" class="defs" aria-hidden="true">
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 2 0 1-5 2-9.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l12 8-12 8z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 5v5h5M4.5 10a8 8 0 1 1-.5 4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8zM12 8v5M12 16v.1"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-curve" viewBox="0 0 24 24"><path d="M4 4v16h16M7 16l4-5 3 2 5-7"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM12 8v4M12 15v.1"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M12 18h7"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></symbol>
+  </svg>
+
+  <header>
+    <div class="bar">
+      <div class="group">
+        <span class="logo"><svg class="icon"><use href="#i-flame"/></svg></span>
+        <h1>reflow_oven</h1>
+        <span id="mode-tag" class="tag mono">SIM</span>
+        <span id="state-pill" class="pill mono">CONNECTING</span>
+        <span class="ssr" title="The SSR pin, and the share of the last 4 s it was ON">
+          <span id="ssr-dot" class="dot"></span>
+          <span class="mono">SSR <strong id="ssr-text">OFF</strong></span>
+          <span class="meter"><span id="ssr-share"></span></span>
+        </span>
+      </div>
+      <div class="group">
+        <div class="speeds sim-only" role="group" aria-label="Simulation speed">
+          <button type="button" class="mono" data-speed="1">1×</button>
+          <button type="button" class="mono" data-speed="5">5×</button>
+          <button type="button" class="mono" data-speed="10">10×</button>
+          <button type="button" class="mono" data-speed="20">20×</button>
+        </div>
+        <button type="button" id="btn-pause" class="btn sim-only"><svg class="icon"><use href="#i-pause"/></svg><span>Pause</span></button>
+        <button type="button" id="btn-tick" class="btn mono sim-only" title="Let 1 second pass">+1s</button>
+        <button type="button" id="btn-reset" class="btn sim-only" title="Switch the board off and on with a cold oven. Settings go back to the firmware defaults."><svg class="icon"><use href="#i-reset"/></svg><span>Reset</span></button>
+        <label class="role sim-only" title="Sent with every command. Until sign-in arrives (P6) the firmware only checks it for tuning runs.">Role
+          <select id="role" class="mono">
+            <option value="guest">GUEST</option>
+            <option value="operator" selected>OPERATOR</option>
+            <option value="admin">ADMIN</option>
+          </select>
+        </label>
+        <button type="button" id="btn-theme" class="btn" title="Light or dark" aria-label="Light or dark"><svg class="icon"><use href="#i-sun"/></svg></button>
+        <button type="button" id="btn-b1" class="btn danger-solid sim-only" title="Press the abort button (B1) on the board"><svg class="icon"><use href="#i-alert"/></svg><span>B1 ABORT</span></button>
+      </div>
+    </div>
+  </header>
+
+  <div id="banner" hidden>
+    <div class="bar">
+      <span id="banner-text"></span>
+      <div class="group sim-only">
+        <button type="button" class="btn small" data-cmd="clear_fault">ClearFault</button>
+        <button type="button" class="btn small warn" data-cmd="reset_fault">ResetFault</button>
+      </div>
+    </div>
+  </div>
+
+  <main>
+    <section class="kpis" aria-label="Live telemetry">
+      <div class="panel kpi"><div class="kpi-top"><span>CHAMBER</span><span id="k-validity" class="mono">--</span></div>
+        <div class="kpi-value"><b id="k-temp" class="mono">--</b> °C</div><div id="k-temp-sub" class="kpi-sub mono"></div></div>
+      <div class="panel kpi"><div class="kpi-top"><span>SETPOINT</span><span id="k-ovr" class="mono warn-text" hidden>OVERRIDE</span></div>
+        <div class="kpi-value"><b id="k-set" class="mono info-text">--</b> °C</div><div id="k-set-sub" class="kpi-sub mono"></div></div>
+      <div class="panel kpi"><div class="kpi-top"><span>ELEMENT</span><span id="k-power" class="mono sim-only"></span></div>
+        <div class="kpi-value"><b id="k-element" class="mono element-text">--</b> °C</div><div id="k-element-sub" class="kpi-sub mono"></div></div>
+      <div class="panel kpi"><div class="kpi-top"><span>PID DUTY</span><span id="k-window" class="mono"></span></div>
+        <div class="kpi-value"><b id="k-duty" class="mono warn-text">--</b> %</div><div id="k-duty-sub" class="kpi-sub mono"></div></div>
+      <div class="panel kpi"><div class="kpi-top"><span>SLOPE</span><span id="k-f3" class="mono"></span></div>
+        <div class="kpi-value"><b id="k-slope" class="mono">--</b> °C/s</div><div id="k-slope-sub" class="kpi-sub mono"></div></div>
+      <div class="panel kpi"><div class="kpi-top"><span>RUN TIME</span><span id="k-state" class="mono"></span></div>
+        <div class="kpi-value"><b id="k-time" class="mono">--</b></div><div id="k-time-sub" class="kpi-sub mono"></div></div>
+    </section>
+
+    <div class="grid">
+      <section class="panel pad chart-card">
+        <div class="row wrap between">
+          <h2>Live Thermal Curve</h2>
+          <div class="row wrap checks">
+            <label title="Point at the chart to read every value at that moment"><input type="checkbox" id="show-hud" checked> Crosshair Readout</label>
+            <label class="sim-only"><input type="checkbox" id="show-element" checked> Element °C</label>
+            <label><input type="checkbox" id="show-duty" checked> Duty %</label>
+            <button type="button" id="btn-csv" class="btn small"><svg class="icon"><use href="#i-download"/></svg>CSV</button>
+          </div>
+        </div>
+        <div id="chart-wrap">
+          <canvas id="chart"></canvas>
+          <div id="hud" class="mono" hidden>
+            <div class="hud-top"><span>TIME</span><b id="hud-time"></b></div>
+            <div><span class="chamber-text">Chamber</span><b id="hud-temp"></b></div>
+            <div><span class="ok-text">Setpoint</span><b id="hud-set"></b></div>
+            <div><span class="element-text">Element</span><b id="hud-element"></b></div>
+            <div><span class="warn-text">Duty</span><b id="hud-duty"></b></div>
+          </div>
+        </div>
+        <div class="row wrap between run-bar sim-only">
+          <div class="row wrap">
+            <label class="muted small-text" for="profile">Profile</label>
+            <select id="profile" class="mono"></select>
+            <label class="chip" title="Lets an ADMIN change the PID gains during this run"><input type="checkbox" id="tuning"> Tuning Run</label>
+          </div>
+          <div class="row">
+            <button type="button" id="btn-start" class="btn go"><svg class="icon"><use href="#i-play"/></svg>StartRun</button>
+            <button type="button" class="btn danger" data-cmd="abort"><svg class="icon"><use href="#i-stop"/></svg>AbortRun</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel deck">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="control" aria-selected="true"><svg class="icon"><use href="#i-sliders"/></svg><span>Control</span></button>
+          <button type="button" role="tab" data-tab="profiles" aria-selected="false"><svg class="icon"><use href="#i-curve"/></svg><span>Profiles</span></button>
+          <button type="button" role="tab" data-tab="faults" aria-selected="false"><svg class="icon"><use href="#i-shield"/></svg><span>Faults &amp; Safety</span></button>
+          <button type="button" role="tab" data-tab="bus" aria-selected="false"><svg class="icon"><use href="#i-terminal"/></svg><span>Event Bus</span></button>
+        </div>
+
+        <div id="tab-control" class="tab" role="tabpanel">
+          <p class="board-only note">The board takes no commands over serial yet, so this view only shows what it reports.</p>
+          <fieldset class="sub">
+            <div class="row between"><h3>OverrideSetpoint (current segment only)</h3><span id="override-max" class="mono hint"></span></div>
+            <div class="row wrap">
+              <input id="override" class="mono w-num" type="number" step="1" value="190" aria-label="Override target in °C"><span class="muted">°C</span>
+              <button type="button" id="btn-override" class="btn warn">Apply</button>
+              <button type="button" class="btn" data-cmd="override clear">Clear</button>
+            </div>
+            <p class="hint">Ends with the segment. A segment without a hold ends at once if the oven is already that hot.</p>
+          </fieldset>
+          <fieldset class="sub">
+            <div class="row between"><h3>PID gains and heater window</h3><span id="pid-lock" class="badge mono"></span></div>
+            <div class="cols-2">
+              <label>Kp (1/1000)<input id="kp" class="mono" type="number" min="0" step="1000"></label>
+              <label>Ki (1/1000)<input id="ki" class="mono" type="number" min="0" step="50"></label>
+              <label>Kd (1/1000)<input id="kd" class="mono" type="number" min="0" step="5000"></label>
+              <label><span>SSR window (<span id="window-range"></span> ms)</span><input id="window" class="mono" type="number" step="200"></label>
+            </div>
+            <div class="row between"><p class="hint">During a run: gains only, and only an ADMIN in a tuning run.</p>
+              <button type="button" id="btn-pid" class="btn primary">SetControlSettings</button></div>
+          </fieldset>
+          <fieldset class="sub">
+            <div class="row between"><h3>SetTempCalOffset (<span id="cal-range"></span>)</h3><span class="row"><span id="cal-now" class="mono hint"></span><span class="badge mono run-lock"></span></span></div>
+            <div class="row wrap">
+              <input id="cal" class="mono w-num" type="number" step="0.25" value="0" aria-label="Calibration offset in °C"><span class="muted">°C</span>
+              <button type="button" id="btn-cal" class="btn">Apply Offset</button>
+            </div>
+          </fieldset>
+        </div>
+
+        <div id="tab-profiles" class="tab" role="tabpanel" hidden>
+          <fieldset class="sub">
+            <div class="row between"><h3>Custom profile (RAM slot <span id="ram-id" class="mono"></span>)</h3>
+              <span class="row"><span class="badge mono run-lock"></span><button type="button" id="btn-add" class="btn small">+ Segment</button></span></div>
+            <div class="seg-row seg-head hint"><span>Phase</span><span>Target °C</span><span>Ramp °C/s</span><span>Hold s</span><span></span></div>
+            <div id="segments-edit"></div>
+            <div class="row between"><p id="ram-hint" class="hint"></p>
+              <button type="button" id="btn-save" class="btn go">SaveProfile</button></div>
+          </fieldset>
+          <div class="sub">
+            <div class="row between"><h3>Profiles in the firmware</h3><span id="profile-limits" class="mono hint"></span></div>
+            <div id="profile-list"></div>
+          </div>
+        </div>
+
+        <div id="tab-faults" class="tab" role="tabpanel" hidden>
+          <div class="sim-only">
+            <div class="row between"><h3>Inject a problem</h3><button type="button" class="btn small ok" data-cmd="restore">Restore Sensor / Oven</button></div>
+            <div id="inject" class="inject">
+              <button type="button" data-inject="open"><b>open</b><span>Broken wire (F1, F2)</span></button>
+              <button type="button" data-inject="short"><b>short</b><span>Shorted wire (F1, F2)</span></button>
+              <button type="button" data-inject="noise"><b>noise</b><span>One 65 °C spike (F1)</span></button>
+              <button type="button" data-inject="spi"><b>spi</b><span>One failed read (F1)</span></button>
+              <button type="button" data-inject="stale"><b>stale</b><span>Sensor chip dead (F1, F2)</span></button>
+              <button type="button" data-inject="fallout"><b>fallout</b><span>Probe reads the room (F15 if cold)</span></button>
+              <button type="button" data-inject="stall"><b>stall</b><span>Loop hangs 5 s (F5 if heating)</span></button>
+              <button type="button" data-inject="stuck"><b>stuck</b><span>Always heats (F16 when idle)</span></button>
+              <button type="button" data-inject="runaway"><b>runaway</b><span>+6 °C/s (F3 if heating)</span></button>
+              <button type="button" data-inject="overtemp"><b>overtemp</b><span>Pushed past the F4 limit</span></button>
+            </div>
+          </div>
+          <div>
+            <div class="row between"><div class="row"><h3>Fault register</h3><span id="mask" class="badge mono">0x0000</span></div>
+              <div class="row sim-only"><button type="button" class="btn small" data-cmd="clear_fault">ClearFault</button><button type="button" class="btn small warn" data-cmd="reset_fault">ResetFault</button></div></div>
+            <div id="fault-list"></div>
+          </div>
+          <fieldset class="sub">
+            <div class="row between"><h3>SetSafetyLimits (stricter only)</h3><span class="badge mono run-lock"></span></div>
+            <div class="cols-3">
+              <label>F4 Overtemp °C<input id="f4" class="mono" type="number" step="5"><span class="mono hint"></span></label>
+              <label>F3 Runaway °C/min<input id="f3" class="mono" type="number" step="10"><span class="mono hint"></span></label>
+              <label>F2 Stale ms<input id="f2" class="mono" type="number" step="100"><span class="mono hint"></span></label>
+            </div>
+            <div class="row between"><p id="limits-hint" class="hint"></p><button type="button" id="btn-limits" class="btn primary">Apply Limits</button></div>
+            <dl id="fixed-limits" class="hint" title="The firmware has no command to change these three."></dl>
+          </fieldset>
+        </div>
+
+        <div id="tab-bus" class="tab" role="tabpanel" hidden>
+          <div class="sim-only">
+            <h3>System health</h3>
+            <div id="systems" class="systems"></div>
+          </div>
+          <div>
+            <div class="row between"><h3>Events and commands</h3>
+              <div class="row checks"><label><input type="checkbox" id="hide-ticks" checked> Hide 1 Hz messages</label><button type="button" id="btn-clear-log" class="btn small">Clear</button></div></div>
+            <div id="log" class="mono" role="log"></div>
+            <form id="cli" class="row sim-only"><input id="cli-input" class="mono" autocomplete="off" spellcheck="false" aria-label="Command"
+              placeholder="start sac305 | override 190 | inject open | reset_fault"><button type="submit" class="btn primary">Send</button></form>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel pad plan-card">
+        <div class="row wrap between"><h3>Profile phases</h3><span id="plan-summary" class="mono hint"></span></div>
+        <div id="plan"></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toasts" role="status"></div>
+  <script src="/chart.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

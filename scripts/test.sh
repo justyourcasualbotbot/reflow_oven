@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/test.sh — canonical test entry for reflow_oven.
 #
-# Usage: scripts/test.sh [--on-target | --sim | --sim-demo | --sim-run [args]]
+# Usage: scripts/test.sh [--on-target | --sim | --sim-demo | --sim-run [args] | --sim-ui [args]]
 #   Host tier (default): builds host-debug, host-release, host-disco-debug and host-asan (address
 #   and undefined-behaviour sanitizers) and runs the
 #   Unity CTest suites for each. Base libraries are tested in their own repositories.
@@ -10,8 +10,19 @@
 #   --sim-demo:  builds host-debug and runs the non-interactive guided simulation trace.
 #   --sim-run:   runs the real application on a simulated oven and prints the reflow run. The
 #                arguments after it go to the simulator, for example: sac305 button=100
+#   --sim-ui:    the same simulated oven in the browser; prints the address to open. Add --board to
+#                watch the real board instead (view only), --help for the other options.
 
 set -euo pipefail
+
+# The page is served from here, not from the build container, because that has no open ports.
+# build.sh enters the container by itself.
+if [ "${1:-}" = "--sim-ui" ]; then
+    shift
+    cd "$(dirname "$0")/.."
+    scripts/build.sh host-debug
+    exec python3 -B tests/sim/ui/bridge.py "$@"
+fi
 
 if [ "${WS_WORKSPACE:-}" != "stm32" ]; then
     ws_root="${WS_ROOT:-$HOME/ws}"
@@ -26,7 +37,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$(dirname "$SCRIPT_DIR")"
 
 usage() {
-    echo "usage: scripts/test.sh [--on-target | --sim | --sim-demo | --sim-run [args]]" >&2
+    echo "usage: scripts/test.sh [--on-target | --sim | --sim-demo | --sim-run [args] | --sim-ui [args]]" >&2
 }
 
 if [ "${1:-}" = "--sim-run" ]; then

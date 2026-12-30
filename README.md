@@ -12,6 +12,7 @@ Every human, agent, and CI run uses these scripts verbatim (they execute inside 
 scripts/build.sh [<preset>|all]        # default: host-debug; --help lists the presets
 scripts/test.sh                        # host tests on every host preset, one of them with sanitizers
 scripts/test.sh --sim                  # try the firmware on the PC, no board needed
+scripts/test.sh --sim-ui               # the firmware on a simulated oven, in the browser
 scripts/flash.sh [target-debug|target-release]
 scripts/monitor.sh                     # serial output from the board
 scripts/lint.sh

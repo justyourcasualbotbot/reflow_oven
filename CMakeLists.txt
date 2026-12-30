@@ -301,16 +301,19 @@ else()
     add_executable(control_loop_test tests/control_loop_test.c)
     target_link_libraries(control_loop_test PRIVATE unity)
     add_executable(reflow_run_sim tests/sim/run_sim.c)
-    foreach(_t control_loop_test reflow_run_sim)
+    add_executable(reflow_ui_sim tests/sim/ui_sim.c)
+    foreach(_t control_loop_test reflow_run_sim reflow_ui_sim)
         target_include_directories(${_t} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
             "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
             "${REFLOW_BOARD_DIR}"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/oven_control")
         target_link_libraries(${_t} PRIVATE reflow_warnings
             reflow_core
+            ws-driver-max31855
             ws_board
             ws-bus-embedded-c
             ws-hal-stm32f7-embedded-c)
@@ -319,6 +322,14 @@ else()
     endforeach()
     add_test(NAME control_loop_test COMMAND control_loop_test)
     set_tests_properties(control_loop_test PROPERTIES TIMEOUT 10)
+
+    # The browser simulator without the browser: reflow_ui_sim and the web bridge.
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME ui_sim_test
+        COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/sim/ui/bridge_test.py"
+            "$<TARGET_FILE:reflow_ui_sim>")
+    set_tests_properties(ui_sim_test PROPERTIES TIMEOUT 60)
 
     add_executable(reflow_sim
         tests/sim/phase0_sim.c)

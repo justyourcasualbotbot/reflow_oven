@@ -12,6 +12,7 @@
 | `scripts/test.sh --sim` | **Interactive host simulator (`reflow_sim`)** — live REPL over the real Phase 0 stack + fake STM32F746 HAL. |
 | `scripts/test.sh --sim-demo` | **Guided host simulation walkthrough** — prints all 7 observable scenarios end-to-end. |
 | `scripts/test.sh --sim-run [args]` | **Reflow run on a simulated oven** — the real application, printed as a live curve (S3-SIM-1). |
+| `scripts/test.sh --sim-ui [args]` | **Browser simulator** — the real application on a simulated oven, with controls and fault injection (S3-SIM-2). `--board` shows the real board instead, view only. |
 | `scripts/test.sh --on-target` | Probes ST-Link via OpenOCD and flashes `target-debug` when a board is attached. |
 
 ---
@@ -182,11 +183,25 @@ The real application runs against a simulated oven: fake thermocouple readings i
   4. `scripts/test.sh --sim-run sac305 stall=60`: the main loop hangs; the SSR must be OFF 4 s later.
 - **Also try:** `scripts/test.sh --sim-run sac305 override=200:245` runs soak at 245 °C, and reflow then returns to its own 240 °C.
 
+### S3-SIM-2: Browser Simulator (`P3.S2.T2`)
+
+The same application and simulated oven as S3-SIM-1, operated from a web page. The page decides nothing: every value, refusal and fault comes from the firmware.
+
+- **How to run:** `scripts/test.sh --sim-ui`, then open the address it prints. Ctrl-C stops it. `--port` and `--bind` change where it listens; it has no login, so keep it on this computer unless you need it elsewhere.
+- **What to expect:** press `StartRun`. The chamber follows the setpoint through preheat, soak and reflow, then cools. Pointing at the chart shows time, chamber, setpoint, element and duty together.
+- **How to break it** (tab *Faults & Safety*; after each one press *Restore Sensor / Oven*, then `ResetFault`, and start again):
+  1. `open` during a run: `RunAborted`, `F1` and `F2`, SSR OFF. `ResetFault` before *Restore* must not clear them.
+  2. `runaway` during a run: `F3`. `ClearFault` must not clear it; `ResetFault` must.
+  3. `fallout`, then `StartRun` with a cold oven: `F15` after one to two minutes of oven time.
+  4. `stuck` while idle: `F16`, which needs up to 60 s of oven time first (the allowance for leftover heat).
+- **Also try:** as `OPERATOR`, start a *Tuning Run*: refused. As `ADMIN` it starts, and only the PID gains can be changed.
+- **Good to know:** *Reset* is a power cycle with a cold oven, so settings and the custom profile are lost, as on the board. After `stall` the loop comes back so that `F5` can be seen; on the board the watchdog resets the MCU first. Roles are only checked for tuning runs until sign-in exists (P6).
+
 ### S3-HW-4: Boot Regression with `oven_control` (`P3.S2.T2`, SELV bench only)
 
 Nothing on the board can start a run yet, so the heater must stay OFF throughout.
 
-- **How to run:** `scripts/build.sh target-debug`, `scripts/flash.sh target-debug`, `scripts/monitor.sh`, then press RESET.
+- **How to run:** `scripts/build.sh target-debug`, `scripts/flash.sh target-debug`, `scripts/monitor.sh`, then press RESET. `scripts/test.sh --sim-ui --board` can replace `scripts/monitor.sh`: it shows the same lines and draws them in the browser.
 - **What to expect:** the usual 1 Hz sensing line with `state=VALID faults=0x0000 ssr=OFF`, and `D1` dark. Leave it for 10 minutes: no unexpected `last reset` line may appear.
 - **How to break it:** press `B1` a few times. Nothing changes, because there is no run to stop.
 - **Fails if:** `ssr=ON` or `phase=` ever appears, `D1` lights, or the board resets by itself.
