@@ -263,12 +263,24 @@ BOARD_LINE = re.compile(
 )
 
 
+BOOT_BANNER = "reflow_oven: hello world"
+
+
 class BoardParser:
     """Turns the console lines of the firmware into the messages the page knows."""
 
     def __init__(self):
         self.t = 0
         self.last = {}
+        self.seen = False  # anything from the firmware yet
+        self.banner = False  # the boot lines so far are only the banner
+
+    def _restarted(self, t):
+        self.t = t
+        self.last = {}
+        if not self.seen:
+            return []
+        return [{"type": "reset"}, log_msg("warn", "Board", "The board restarted.", t, "event")]
 
     def feed(self, line):
         m = BOARD_LINE.fullmatch(line)
@@ -278,12 +290,19 @@ class BoardParser:
             level = "warn" if line.startswith("last reset") else "info"
             if "PANIC" in line or "error" in line.lower():
                 level = "err"
-            return [log_msg(level, "Console", line, self.t, "event")]
-        out = []
-        if int(m["t"]) < self.t:
-            self.last = {}
-            out.append({"type": "reset"})
-            out.append(log_msg("warn", "Board", "The board restarted.", int(m["t"]), "event"))
+            # The firmware prints the banner, then the reset cause. The banner may follow a line that
+            # was cut off, or be lost itself.
+            out = []
+            banner = line.endswith(BOOT_BANNER)
+            if banner or line.startswith("last reset"):
+                if banner or not self.banner:
+                    out = self._restarted(0)
+                self.seen = True
+                self.banner = banner
+            return [*out, log_msg(level, "Console", line, self.t, "event")]
+        out = self._restarted(int(m["t"])) if int(m["t"]) <= self.t else []
+        self.seen = True
+        self.banner = False
         self.t = int(m["t"])
         state = (m["phase"] or "idle").upper()
         sensor = m["validity"] or "NO SAMPLE"

@@ -5,7 +5,10 @@ Usage: bridge_test.py <path to reflow_ui_sim>   (CTest runs it as ui_sim_test)
 """
 import http.client
 import json
+import os
 import pathlib
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -148,11 +151,35 @@ class BoardParserTest(unittest.TestCase):
                          {"faults: 0x0000 -> 0x0022", "ssr: OFF -> ON"})
         self.assertIsNone(p.feed("sensing: t=3000ms tc=n/a faults=0x0000 ssr=OFF")[-1]["temp"])
         self.assertIn("sensor: NO SAMPLE -> VALID", [m.get("text") for m in p.feed(line.replace("t=1", "t=4"))])
-        self.assertEqual(p.feed("last reset: watchdog")[0]["level"], "warn")
         self.assertEqual(p.feed(""), [])
         out = p.feed(line)
         self.assertEqual([m["type"] for m in out], ["reset", "log", "frame"])
         self.assertEqual(out[1]["text"], "The board restarted.")
+
+    def test_boot_lines_belong_to_the_new_boot(self):
+        first = "sensing: t=1207ms tc=24.75C cjc=25.31C state=VALID faults=0x0000 ssr=OFF"
+        banner, cause = "reflow_oven: hello world", "last reset: reset pin"
+        restart = ["reset", "log", "log"]  # clear the page, "The board restarted.", the line itself
+        p = bridge.BoardParser()
+        for line, want in (
+            ("[monitor] streaming", ["log"]),
+            (banner, ["log"]),  # nothing seen before it, so not a restart
+            (cause, ["log"]),
+            (first, ["frame"]),
+            ("sensing: t=22" + banner, restart),
+            (cause, ["log"]),
+            (banner, restart),  # again before the first sample
+            (banner, restart),
+            (cause, ["log"]),
+            (first, ["frame"]),
+            (cause, restart),  # the banner was lost
+            (first, ["frame"]),
+            (first, ["reset", "log", "frame"]),  # both boot lines were lost
+        ):
+            out = p.feed(line)
+            self.assertEqual([m["type"] for m in out], want, line)
+            if out[-1]["type"] == "log":
+                self.assertEqual({m["t"] for m in out if m["type"] == "log"}, {0})
 
 
 class BoardSourceTest(unittest.TestCase):
@@ -169,6 +196,60 @@ class BoardSourceTest(unittest.TestCase):
         self.assertFalse(source.command("abort"))
         source.close()
         self.assertIsNotNone(source.proc.poll())
+
+    STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+
+    def monitor(self, port):
+        """scripts/monitor.sh as it runs in its container, reading a pseudo-terminal."""
+        proc = subprocess.Popen(
+            [bridge.ROOT / "scripts/monitor.sh"],
+            env={**os.environ, "WS_WORKSPACE": "stm32", "MONITOR_DEV": os.ttyname(port)},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+            # A shell cannot trap a signal that was ignored when it started.
+            preexec_fn=lambda: [signal.signal(sig, signal.SIG_DFL) for sig in self.STOP_SIGNALS],
+        )
+
+        def kill():
+            if proc.returncode is None:  # afterwards the number may belong to another process
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+        limit = threading.Timer(10, kill)  # ends a read that would wait forever
+        limit.start()
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(kill)
+        self.addCleanup(limit.cancel)
+        self.assertIn("streaming", proc.stdout.readline())
+        return proc
+
+    def test_a_stopped_monitor_lets_go_of_the_port(self):
+        """Only the script gets the signal, as in its container; cat must stop with it."""
+        ours, port = os.openpty()
+        self.addCleanup(os.close, ours)
+        self.addCleanup(os.close, port)
+        for sig in self.STOP_SIGNALS:
+            with self.subTest(sig=sig.name):
+                proc = self.monitor(port)
+                os.write(ours, b"hello\n")
+                self.assertEqual(proc.stdout.readline(), "hello\n")
+                proc.send_signal(sig)
+                rest, _ = proc.communicate(timeout=3)  # ends only when cat has closed the pipe
+                self.assertIn("closed", rest)
+                self.assertEqual(proc.returncode, 0)
+
+    def test_the_monitor_reports_a_lost_board(self):
+        ours, port = (os.fdopen(fd, "rb", 0) for fd in os.openpty())
+        with ours, port:
+            proc = self.monitor(port.fileno())
+        rest, _ = proc.communicate(timeout=3)
+        self.assertIn("still plugged in", rest)
+        self.assertEqual(proc.returncode, 1)
 
 
 class SourceTest(unittest.TestCase):

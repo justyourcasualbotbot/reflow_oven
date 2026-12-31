@@ -79,8 +79,8 @@ h3 { font-size: 12px; font-weight: 600; }
 .between { justify-content: space-between; }
 
 /* The page starts as a simulator; body[data-source=board] is the view-only screen. */
-body[data-source="board"] .sim-only { display: none; }
-body:not([data-source="board"]) .board-only { display: none; }
+body[data-source="board"] .sim-only { display: none !important; }
+body:not([data-source="board"]) .board-only { display: none !important; }
 
 /* --- Header ------------------------------------------------------------- */
 header { position: sticky; top: 0; z-index: 30; background: var(--bar-bg); border-bottom: 1px solid var(--divider); }

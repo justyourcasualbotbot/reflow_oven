@@ -81,6 +81,7 @@ function toast(message, level = "info") {
 }
 
 async function send(line) {
+  if (pacing.mode === "board") return; /* view only; the bridge refuses commands too */
   try {
     const reply = await fetch("/cmd", { method: "POST", headers: { "X-Reflow-Sim": "1" }, body: line });
     if (reply.status === 400) toast(`Not a command: ${line}`, "warn");
@@ -215,6 +216,7 @@ function showBoot() {
 function showPacing() {
   document.body.dataset.source = pacing.mode;
   text("mode-tag", pacing.mode === "board" ? "REAL BOARD" : "SIM");
+  document.querySelectorAll("fieldset").forEach(f => { f.disabled = pacing.mode === "board"; });
   document.querySelectorAll("[data-speed]").forEach(b =>
     b.classList.toggle("active", Number(b.dataset.speed) === pacing.speed));
   $("btn-pause").querySelector("span").textContent = pacing.paused ? "Resume" : "Pause";

@@ -37,8 +37,20 @@ saved="$(stty -F "$dev" -g 2>/dev/null)" || {
 }
 restore() { stty -F "$dev" "$saved" 2>/dev/null || true; }
 trap 'restore' EXIT
-trap 'restore; echo; echo "[monitor] closed ($dev)."; exit 0' INT TERM
+close() {
+    trap '' INT TERM HUP
+    kill $(jobs -p) 2>/dev/null || true
+    wait || true
+    { echo; echo "[monitor] closed ($dev)."; } 2>/dev/null || true
+    exit 0
+}
+trap 'close' INT TERM HUP
 
 stty -F "$dev" 115200 raw -echo -echoe -echok
 echo "[monitor] streaming $dev at 115200 8N1 (raw) — ctrl-c to exit"
-cat "$dev" || true
+# bash runs a trap only between commands, so cat must not be the one it waits in: a stopped
+# monitor would keep reading the port, and the next one would lose data to it.
+cat "$dev" &
+wait "$!" || true
+echo "monitor.sh: error: $dev closed; is the board still plugged in?" >&2
+exit 1
