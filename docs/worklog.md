@@ -345,3 +345,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/test_guide.md (S3-HW-4, S3-SIM-2)
 - commit: see branch P3.S2.T2-control-loop
 - notes: the first use of `--sim-ui --board` on real hardware found four faults, all fixed; no firmware source changed. (1) Stopping it left the monitor container running and reading the serial port, so the next reader lost data: bash does not run a trap while it waits in `cat`, so `scripts/monitor.sh` now waits for `cat` in the background. (2) The simulator's fault buttons were still visible for a real board; the bridge refused every press. (3) Greyed-out controls still worked from the keyboard. (4) Boot lines were logged with the uptime of the boot before. Neon review (`high`) of these fixes: 0 critical, 3 major, 5 minor, all fixed (among them: quick repeated restarts were not shown, and closing the terminal still left the reader running). `scripts/monitor.sh` now exits 1 with a message when the board is unplugged; it used to exit 0. Second Neon review: those eight resolved; it found 1 major and 1 minor in the new tests only (a signal ignored by the caller, cleanup), fixed afterwards and checked by their author and the tests only. Not tested on the board: a run or a fault, because this firmware cannot start a run there, and a cold power-on.
+
+## P3.S2.T2 — fixed port for the browser simulator
+- date: 2026-12-31
+- outcome: done
+- tests: 13/13 suites on host-debug, host-release, host-disco-debug and host-asan, `ui_sim_test` 21/21; started on 20740, and a second start refused with a message
+- handoff: docs/test_guide.md (S3-SIM-2)
+- commit: see branch P3.S2.T2-control-loop
+- notes: lead decision: `--sim-ui` listens on 20740, reserved with `portmap` as `reflow-oven-sim-ui`, and the lead's computer reaches it through a tunnel from its own port 20000. Port 20000 on the development machine belongs to another project. A busy port is now an error instead of a move to the next free one, which a tunnel would not follow and which could take a port reserved for something else. Not reviewed by another model: a small change to host tooling.

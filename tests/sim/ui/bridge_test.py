@@ -333,6 +333,10 @@ class HttpTest(unittest.TestCase):
         c.close()
         return reply.status
 
+    def test_a_busy_port_is_an_error(self):
+        with self.assertRaisesRegex(SystemExit, "already running"):
+            bridge.open_server("127.0.0.1", self.server.server_port)
+
     def test_a_page_sees_a_fault_and_the_recovery(self):
         c = self.connect()
         self.addCleanup(c.close)

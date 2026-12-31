@@ -13,6 +13,7 @@ else goes to reflow_ui_sim unchanged, so the firmware decides.
 """
 import argparse
 import collections
+import errno
 import http.server
 import json
 import os
@@ -36,7 +37,7 @@ PAGE_FILES = {
 }
 SPEEDS = (1, 5, 10, 20)
 TICK_S = 0.1
-DEFAULT_PORT = 8765
+DEFAULT_PORT = 20740  # reserved for this page with portmap
 ROLES = ("role guest", "role operator", "role admin")
 COMMAND = re.compile(r"[a-z0-9_ .:+-]{1,400}")
 
@@ -453,20 +454,20 @@ class Server(http.server.ThreadingHTTPServer):
 
 
 def open_server(host, port):
-    """Without --port, take the next free port when the usual one is busy."""
-    ports = [port] if port is not None else range(DEFAULT_PORT, DEFAULT_PORT + 10)
-    for candidate in ports:
-        try:
-            return Server((host, candidate), Handler)
-        except OSError as err:
-            last = err
-    raise SystemExit(f"sim-ui: error: cannot listen on {host}: {last}")
+    """Never moves to another port by itself: a tunnel leads to this one, and others are reserved."""
+    try:
+        return Server((host, port), Handler)
+    except OSError as err:
+        hint = ""
+        if err.errno == errno.EADDRINUSE:
+            hint = " Is the simulator already running? Stop it, or choose another port with --port."
+        raise SystemExit(f"sim-ui: error: cannot listen on {host}:{port}: {err.strerror}.{hint}")
 
 
 def main():
     ap = argparse.ArgumentParser(prog="scripts/test.sh --sim-ui", description="Browser simulator.")
     ap.add_argument("--board", action="store_true", help="show the real board (view only)")
-    ap.add_argument("--port", type=int, help=f"default: {DEFAULT_PORT}, or the next free one")
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT, help="default: %(default)s")
     ap.add_argument("--bind", help="address to listen on (default: this computer only)")
     ap.add_argument("--sim", default=ROOT / "build/host-debug/reflow_ui_sim", help=argparse.SUPPRESS)
     args = ap.parse_args()

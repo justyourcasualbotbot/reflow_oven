@@ -187,7 +187,7 @@ The real application runs against a simulated oven: fake thermocouple readings i
 
 The same application and simulated oven as S3-SIM-1, operated from a web page. The page decides nothing: every value, refusal and fault comes from the firmware.
 
-- **How to run:** `scripts/test.sh --sim-ui`, then open the address it prints. Ctrl-C stops it. `--port` and `--bind` change where it listens; it has no login, so keep it on this computer unless you need it elsewhere.
+- **How to run:** `scripts/test.sh --sim-ui`, then open the address it prints. Ctrl-C stops it. It listens on port 20740, reserved with `portmap`, on this computer only. From another computer use a tunnel, for example `ssh -L 20000:127.0.0.1:20740 <user>@<host>`, and open `http://localhost:20000/`. `--port` and `--bind` change where it listens; it has no login, so prefer the tunnel to `--bind`.
 - **What to expect:** press `StartRun`. The chamber follows the setpoint through preheat, soak and reflow, then cools. Pointing at the chart shows time, chamber, setpoint, element and duty together.
 - **How to break it** (tab *Faults & Safety*; after each one press *Restore Sensor / Oven*, then `ResetFault`, and start again):
   1. `open` during a run: `RunAborted`, `F1` and `F2`, SSR OFF. `ResetFault` before *Restore* must not clear them.
