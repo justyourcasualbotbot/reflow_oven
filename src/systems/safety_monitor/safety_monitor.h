@@ -52,14 +52,6 @@ typedef void (*ws_safety_force_off_fn_t)(void *ctx);
 /** @brief Lift the output hold (e.g. ws_heater_output_release()). Must not turn the heater on. */
 typedef void (*ws_safety_release_fn_t)(void *ctx);
 
-typedef enum {
-    WS_SAFETY_OK = 0,
-    WS_SAFETY_BAD_CONFIG,
-    WS_SAFETY_NOT_RUNNING,
-    WS_SAFETY_BAD_COMMAND, /**< Payload has the wrong size. */
-    WS_SAFETY_LIMIT_OUT_OF_RANGE, /**< Looser than the configuration, or below the floor. */
-    WS_SAFETY_SETTINGS_LOCKED, /**< A run is active. */
-} ws_safety_err_t;
 WS_ERROR_TYPE(ws_safety_err_t, ws_safety_error_t);
 
 typedef struct {

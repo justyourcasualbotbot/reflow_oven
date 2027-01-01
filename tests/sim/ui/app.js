@@ -5,9 +5,9 @@
 const $ = id => document.getElementById(id);
 const chart = new ThermalChart($("chart"));
 
-const NEXT_SYSTEMS = [["host_link", "P4"], ["run_logger", "P4"], ["profile_store", "P6"],
+const NEXT_SYSTEMS = [["run_logger", "P4"], ["profile_store", "P6"],
   ["access_control", "P6"], ["gui", "P6"], ["storage", "P6"]];
-const IDLE_WINDOW_S = { sim: 120, board: 1200 }; /* how much of an idle oven the chart keeps */
+const IDLE_WINDOW_S = { sim: 120, board: 1200, link: 1200 }; /* how much of an idle oven the chart keeps */
 const MAX_POINTS = 7200;
 const MAX_LOG = 300;
 const MAX_TICKS = 60;
@@ -23,6 +23,8 @@ const REFUSED = {
   PROFILE_OUT_OF_RANGE: "The profile does not fit the safety limits in force.",
   VALUE_OUT_OF_RANGE: "The value is outside the allowed range.",
   CAL_OUT_OF_RANGE: "The offset is outside the allowed range.",
+  BUSY: "The oven is busy. Try again.",
+  STALE_COMMAND: "It was held up on the way. Try again.",
   LIMIT_OUT_OF_RANGE: "Limits can only be made stricter than the build, down to a floor.",
 };
 
@@ -39,6 +41,7 @@ let logCount = 0;
 let picked = 1;
 let ran = 0; /* the profile of the last run */
 let shownSettings = {};
+let linkUp = true; /* false: the board does not answer, and what is shown is old */
 let live = false; /* past the backlog: from here on, events may pop up */
 
 /* --- Helpers ---------------------------------------------------------------------------------- */
@@ -82,6 +85,8 @@ function toast(message, level = "info") {
 
 async function send(line) {
   if (pacing.mode === "board") return; /* view only; the bridge refuses commands too */
+  if (pacing.mode === "link" && line.startsWith("start") &&
+      !confirm("This starts a run on the REAL board and switches its heater output on.\n\nOnly continue if it is safe to heat, and stay with it.")) return;
   try {
     const reply = await fetch("/cmd", { method: "POST", headers: { "X-Reflow-Sim": "1" }, body: line });
     if (reply.status === 400) toast(`Not a command: ${line}`, "warn");
@@ -150,6 +155,7 @@ function receive(messages) {
     else if (m.type === "boot") { boot = m; showBoot(); }
     else if (m.type === "pacing") { pacing = m; showPacing(); }
     else if (m.type === "profile") ram = m.profile;
+    else if (m.type === "link") linkUp = m.up;
     else if (m.type === "frame") onFrame(m);
     else if (m.type === "log") { onLog(m); logs = logs || m.kind !== "tick" || !$("hide-ticks").checked; }
   }
@@ -159,6 +165,11 @@ function receive(messages) {
     text("state-pill", "WAITING FOR DATA");
     $("state-pill").className = "pill mono";
   }
+  document.body.classList.toggle("stale", !linkUp);
+  if (!linkUp) {
+    text("state-pill", "BOARD DOES NOT ANSWER");
+    $("state-pill").className = "pill mono err";
+  }
 }
 
 function connect() {
@@ -167,6 +178,7 @@ function connect() {
   source.onmessage = e => {
     if (first) { /* the backlog; the bridge sends all of it again after a reconnect */
       live = false;
+      linkUp = true; /* unless the backlog says otherwise */
       log = [];
       ticks = [];
       Object.keys(built).forEach(k => delete built[k]);
@@ -177,6 +189,7 @@ function connect() {
   };
   source.onerror = () => {
     first = true;
+    document.body.classList.add("stale");
     text("state-pill", "NO CONNECTION");
     $("state-pill").className = "pill mono err";
   };
@@ -215,13 +228,14 @@ function showBoot() {
 
 function showPacing() {
   document.body.dataset.source = pacing.mode;
-  text("mode-tag", pacing.mode === "board" ? "REAL BOARD" : "SIM");
+  text("mode-tag", { sim: "SIM", board: "REAL BOARD", link: "REAL BOARD · CONTROL" }[pacing.mode]);
   document.querySelectorAll("fieldset").forEach(f => { f.disabled = pacing.mode === "board"; });
   document.querySelectorAll("[data-speed]").forEach(b =>
     b.classList.toggle("active", Number(b.dataset.speed) === pacing.speed));
   $("btn-pause").querySelector("span").textContent = pacing.paused ? "Resume" : "Pause";
   $("btn-pause").querySelector("use").setAttribute("href", pacing.paused ? "#i-play" : "#i-pause");
-  chart.show.element = pacing.mode !== "board" && $("show-element").checked;
+  $("cli-input").placeholder = `start sac305 | override 190 | ${pacing.mode === "sim" ? "inject open" : "abort"} | reset_fault`;
+  chart.show.element = pacing.mode === "sim" && $("show-element").checked;
 }
 
 /* --- The live screen -------------------------------------------------------------------------- */

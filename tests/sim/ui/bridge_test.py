@@ -196,6 +196,10 @@ class BoardSourceTest(unittest.TestCase):
         self.assertFalse(source.command("abort"))
         source.close()
         self.assertIsNotNone(source.proc.poll())
+        end = time.monotonic() + 5
+        while "link" not in hub.fixed and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertFalse(hub.fixed["link"]["up"])  # the page shows the values as old
 
     STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
@@ -250,6 +254,202 @@ class BoardSourceTest(unittest.TestCase):
         rest, _ = proc.communicate(timeout=3)
         self.assertIn("still plugged in", rest)
         self.assertEqual(proc.returncode, 1)
+
+
+class BoardCase(unittest.TestCase):
+    """reflow_link, a serial port, and the real application (reflow_board_sim) in real time."""
+
+    UPTIME_MS = 0
+
+    def setUp(self):
+        self.board = subprocess.Popen(
+            [str(pathlib.Path(SIM).with_name("reflow_board_sim")), "2", str(self.UPTIME_MS)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+        )
+        self.addCleanup(self.stop_board)
+        self.port = self.board.stdout.readline().strip()
+        self.messages = []
+        self.hub = bridge.Hub()
+        publish = self.hub.publish
+        self.hub.publish = lambda msgs: (self.messages.extend(msgs), publish(msgs))
+        self.source = bridge.LinkSource(self.hub, SIM, self.port)
+        self.addCleanup(self.source.proc.stdout.close)
+        self.addCleanup(self.source.proc.stdin.close)
+        self.addCleanup(self.source.close)
+        self.source.start()
+        self.wait(lambda m: m["type"] == "frame")
+
+    def stop_board(self):
+        self.board.kill()
+        self.board.wait()
+        self.board.stdout.close()
+        self.board.stdin.close()
+
+    def wait(self, match, seconds=6):
+        """The first message from now on that matches, or a failure."""
+        at = 0 if not hasattr(self, "seen") else self.seen
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            while at < len(self.messages):
+                at += 1
+                if match(self.messages[at - 1]):
+                    self.seen = at
+                    return self.messages[at - 1]
+            time.sleep(0.01)
+        self.fail(f"not seen; the last messages were {self.messages[-5:]}")
+
+    def log(self, name, text=""):
+        return self.wait(lambda m: m.get("name") == name and text in m["text"])
+
+
+class LinkTest(BoardCase):
+    """The page's commands on their whole way."""
+
+    def test_commands_reach_the_board_and_come_back(self):
+        self.assertEqual(self.hub.fixed["pacing"]["mode"], "link")
+        self.assertTrue(self.hub.fixed["link"]["up"])
+        self.assertFalse(self.source.command("quit"))
+        self.assertTrue(self.source.command("start sac305"))
+        self.log("RunStarted", "profile 1")
+        frame = self.wait(lambda m: m["type"] == "frame" and m["run"])
+        self.assertEqual((frame["state"], frame["target"], frame["profile"]), ("PREHEAT", 150.0, 1))
+        self.source.command("start sn63")
+        self.log("CommandRejected", "StartRun: RUN_STATE_CONFLICT, from oven_control")
+        self.source.command("override 120")
+        self.log("SetpointOverridden", "target now 120.0 C")
+        self.source.command("abort")
+        self.log("RunAborted", "REQUESTED")
+        frame = self.wait(lambda m: m["type"] == "frame" and not m["run"])
+        self.assertEqual((frame["state"], frame["duty"]), ("ABORTED", 0.0))
+        self.source.command("role admin")
+        self.source.command("save soak:90:1:5")
+        self.wait(lambda m: m["type"] == "profile" and m["profile"]["segments"][0]["target"] == 90)
+
+    def test_faults_and_a_restart(self):
+        self.board.stdin.write("open\n")
+        self.log("FaultRaised", "F2 SENSOR_STALE")
+        self.source.command("reset_fault")
+        self.log("Faults", "Not all faults cleared")
+        self.board.stdin.write("restore\n")
+        self.wait(lambda m: m["type"] == "frame" and m["validity"] == "VALID")
+        self.source.command("reset_fault")
+        self.wait(lambda m: m["type"] == "frame" and m["mask"] == 0)
+        self.board.stdin.write("reset\n")
+        self.wait(lambda m: m["type"] == "reset")
+        self.log("Board", "The board restarted.")
+        self.log("Board", "last reset")
+        # Again at once: the clock has not yet passed where it stood before, or only just.
+        self.board.stdin.write("reset\n")
+        self.wait(lambda m: m["type"] == "reset")
+
+    def test_a_board_that_goes_away(self):
+        self.board.send_signal(signal.SIGSTOP)
+        self.wait(lambda m: m["type"] == "link" and not m["up"])
+        self.source.command("start sac305")
+        self.log("Link", "StartRun was not sent")
+        self.source.command("abort")
+        self.log("Link", "AbortRun is sent anyway")
+        self.log("Link", "did not acknowledge AbortRun")
+        self.board.send_signal(signal.SIGCONT)
+        self.wait(lambda m: m["type"] == "link" and m["up"])
+        self.log("CommandRejected", "AbortRun: RUN_STATE_CONFLICT")  # it did arrive
+        self.stop_board()
+        self.log("Link", "The connection to the board ended")
+
+    def test_a_held_up_start_does_not_heat(self):
+        self.board.send_signal(signal.SIGSTOP)
+        self.source.command("start sac305")  # waits in the port, several times
+        self.log("Link", "did not acknowledge StartRun")
+        self.board.send_signal(signal.SIGCONT)
+        self.log("CommandRejected", "StartRun: STALE_COMMAND, from host_link")
+        self.wait(lambda m: m["type"] == "link" and m["up"])
+        self.log("Board", "last reset: WATCHDOG (firmware hung)")
+        start = self.seen
+        self.wait(lambda m: m["type"] == "frame" and m["t"] > 3000)
+        self.assertFalse(any(m.get("run") for m in self.messages[start:]))
+
+    def test_an_abort_is_repeated_into_the_silence(self):
+        self.board.send_signal(signal.SIGSTOP)
+        self.source.command("abort")  # the silence has not been noticed yet
+        self.log("Link", "stopped answering")
+        self.log("Link", "did not acknowledge AbortRun. Press B1 on the board.")
+
+    def test_nothing_follows_an_abort_into_the_silence(self):
+        self.board.send_signal(signal.SIGSTOP)
+        self.source.command("abort")
+        self.source.command("start sac305")
+        self.log("Link", "StartRun was not sent either")
+        self.log("Link", "did not acknowledge AbortRun. Press B1 on the board.")
+
+    def test_a_lost_answer_is_not_a_yes(self):
+        self.board.stdin.write("noise\n")
+        self.source.command("save soak:90:1:5")
+        self.source.command("start ram")
+        self.log("Link", "did not say whether it accepted SaveProfile")
+        self.log("Link", "StartRun was not sent either")
+        self.source.command("clear_fault")  # has no answer when there is nothing to clear: go on
+        self.source.command("select sac305")
+        self.log("Link", "did not say whether it accepted SelectProfile")
+        self.source.command("abort")
+        self.log("Link", "did not say whether it accepted AbortRun. Press B1 on the board.")
+
+    def test_what_follows_a_lost_command_is_not_sent(self):
+        self.board.send_signal(signal.SIGSTOP)
+        self.source.command("role admin")
+        self.source.command("save soak:90:1:5")
+        self.source.command("start ram")
+        self.log("Link", "did not acknowledge SaveProfile")
+        self.log("Link", "StartRun was not sent either")
+
+    def test_what_follows_a_refused_command_is_not_sent(self):
+        self.source.command("role admin")
+        self.source.command("save soak:90:1:5")
+        self.source.command("save soak:500:1:5")  # too hot, and only oven_control knows
+        self.source.command("start ram")
+        self.log("ProfileSaved")
+        self.log("CommandRejected", "SaveProfile: PROFILE_INVALID, from oven_control")
+        self.log("Link", "StartRun was not sent either")
+        self.source.command("start ram")
+        self.log("RunStarted", "profile 3")
+
+
+class ClockWrapTest(BoardCase):
+    """49.7 days after power-up, the board's clock starts again at 0. Nobody should notice."""
+
+    UPTIME_MS = 2**32 - 4000
+
+    def test_a_run_across_the_wrap(self):
+        up = next(i for i, m in enumerate(self.messages) if m["type"] == "link" and m["up"])
+        self.assertEqual(self.messages[up + 1]["name"], "Link")
+        self.assertGreater(self.messages[self.seen - 1]["t"], self.UPTIME_MS)
+        self.source.command("start sac305")
+        self.log("RunStarted")
+        self.wait(lambda m: m["type"] == "frame" and 1000 < m["t"] < 100000)
+        self.source.command("abort")
+        self.log("RunAborted", "REQUESTED")
+        self.assertNotIn("reset", [m["type"] for m in self.messages])
+
+
+class LongUptimeTest(BoardCase):
+    """After 35 days, half of the clock's range: a small time no longer looks old by itself."""
+
+    UPTIME_MS = 3_000_000_000
+
+    def test_a_command_right_after_connecting(self):
+        self.source.close()
+        del self.messages[:], self.seen
+        self.source = bridge.LinkSource(self.hub, SIM, self.port)
+        self.addCleanup(self.source.proc.stdout.close)
+        self.addCleanup(self.source.proc.stdin.close)
+        self.addCleanup(self.source.close)
+        self.source.start()
+        self.wait(lambda m: m["type"] == "link" and m["up"])
+        self.source.command("start sac305")
+        self.log("RunStarted")
+
+    def test_a_restart_is_noticed(self):
+        self.board.stdin.write("reset\n")
+        self.wait(lambda m: m["type"] == "reset")
 
 
 class SourceTest(unittest.TestCase):
@@ -332,6 +532,20 @@ class HttpTest(unittest.TestCase):
         reply.read()
         c.close()
         return reply.status
+
+    def test_a_foreign_name_cannot_press_buttons(self):
+        bridge.Handler.loopback = True
+        self.addCleanup(setattr, bridge.Handler, "loopback", False)
+        for host, status in (("evil.example:20740", 403), ("localhost:20740", 200),
+                             ("127.0.0.1", 200), ("[::1]:20740", 200), ("[::1]", 200),
+                             ("LocalHost:20740", 200), ("localhost.evil.example", 403), ("", 403)):
+            self.assertEqual(self.post("pause", {"X-Reflow-Sim": "1", "Host": host}), status, host)
+
+    def test_control_is_refused_where_others_can_reach_it(self):
+        for args in (["--control"], ["--board", "--control", "--bind", "0.0.0.0"]):
+            done = subprocess.run([sys.executable, "-B", bridge.HERE / "bridge.py", *args],
+                                  capture_output=True, text=True, timeout=10)
+            self.assertEqual(done.returncode, 2, args)
 
     def test_a_busy_port_is_an_error(self):
         with self.assertRaisesRegex(SystemExit, "already running"):

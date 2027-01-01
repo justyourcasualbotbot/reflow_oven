@@ -78,8 +78,10 @@ h3 { font-size: 12px; font-weight: 600; }
 .wrap { flex-wrap: wrap; }
 .between { justify-content: space-between; }
 
-/* The page starts as a simulator; body[data-source=board] is the view-only screen. */
-body[data-source="board"] .sim-only { display: none !important; }
+/* body[data-source]: sim = the simulator, board = the real board, view only, link = the real board
+   with control. .sim-only needs the simulator, .control needs something that takes commands. */
+body[data-source="board"] .sim-only, body[data-source="link"] .sim-only,
+body[data-source="board"] .control { display: none !important; }
 body:not([data-source="board"]) .board-only { display: none !important; }
 
 /* --- Header ------------------------------------------------------------- */
@@ -89,6 +91,8 @@ header { position: sticky; top: 0; z-index: 30; background: var(--bar-bg); borde
 .logo { display: inline-flex; padding: 8px; border-radius: 8px; background: var(--surface-2); }
 .tag, .badge { padding: 2px 6px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: 10px; font-weight: 600; white-space: nowrap; }
 .badge:empty { display: none; }
+body[data-source="link"] #mode-tag { background: var(--danger-soft); color: var(--danger); }
+body.stale .kpis, body.stale .ssr, body.stale #chart { opacity: 0.4; }
 .badge.ok { background: var(--ok-soft); color: var(--ok); }
 .badge.err { background: var(--danger-soft); color: var(--danger); }
 .pill { padding: 4px 10px; border-radius: 999px; background: var(--surface-2); font-weight: 600; }

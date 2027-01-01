@@ -37,15 +37,6 @@ typedef ws_max31855_error_t (*ws_temp_reader_fn_t)(void *ctx, ws_max31855_readin
 /** @brief Ready-made reader: @p ctx is an initialized ws_max31855_t. */
 ws_max31855_error_t ws_temp_read_max31855(void *ctx, ws_max31855_reading_t *out);
 
-typedef enum {
-    WS_TEMP_SAMPLING_OK = 0,
-    WS_TEMP_SAMPLING_BAD_CONFIG,
-    WS_TEMP_SAMPLING_NOT_RUNNING,
-    WS_TEMP_SAMPLING_BUS_FAILED,
-    WS_TEMP_SAMPLING_BAD_COMMAND, /**< Payload has the wrong size. */
-    WS_TEMP_SAMPLING_CAL_OUT_OF_RANGE, /**< Offset beyond WS_TEMP_CAL_LIMIT_CENTI_C. */
-    WS_TEMP_SAMPLING_SETTINGS_LOCKED, /**< A run is active. */
-} ws_temp_sampling_err_t;
 WS_ERROR_TYPE(ws_temp_sampling_err_t, ws_temp_sampling_error_t);
 
 typedef struct {

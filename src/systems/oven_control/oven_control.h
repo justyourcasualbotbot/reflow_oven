@@ -101,7 +101,10 @@ typedef struct {
     uint8_t selected_id;
     uint8_t segment_index; /**< 0 when idle. */
     ws_profile_phase_t phase;
-    ws_temp_centi_c_t setpoint_centi_c; /**< 0 when idle. */
+    ws_temp_centi_c_t setpoint_centi_c; /**< 0 when idle, like the next three. */
+    ws_temp_centi_c_t target_centi_c; /**< Of the current segment; the setpoint ramps towards it. */
+    ws_temp_centi_c_t peak_centi_c; /**< Hottest reading of this run. */
+    uint32_t run_ms;
     uint16_t duty_permille; /**< What the heater is asked for; 0 unless heating. */
     bool overridden; /**< The current segment has a temporary target. */
     bool tuning; /**< The active run is a tuning run. */
@@ -183,6 +186,12 @@ ws_oven_control_status_t ws_oven_control_status(const ws_oven_control_t *sys);
 
 /** @brief Copy a profile out. Returns false if it is unknown, empty, or outside the limits. */
 bool ws_oven_control_get_profile(const ws_oven_control_t *sys, uint8_t id, ws_profile_t *out);
+
+/** @brief The same for showing only: also copies out a profile that the limits rule out now. */
+bool ws_oven_control_stored_profile(const ws_oven_control_t *sys, uint8_t id, ws_profile_t *out);
+
+/** @brief The profile limits in force. */
+ws_profile_limits_t ws_oven_control_limits(const ws_oven_control_t *sys);
 
 #ifdef __cplusplus
 }

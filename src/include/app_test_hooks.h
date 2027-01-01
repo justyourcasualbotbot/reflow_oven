@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 
+#include <host_link.h>
 #include <oven_control.h>
 #include <safety_monitor.h>
 #include <ws/bus/bus.h>
@@ -21,6 +22,7 @@
 ws_bus_t *ws_app_test_bus(void);
 ws_oven_control_t *ws_app_test_oven_control(void);
 const ws_safety_monitor_t *ws_app_test_safety_monitor(void);
+const ws_host_link_t *ws_app_test_host_link(void);
 
 /** @brief Keep running after the first step. Without it, a host build stops after one step. */
 void ws_app_test_keep_running(bool keep);

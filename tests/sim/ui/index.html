@@ -49,7 +49,7 @@
         <button type="button" id="btn-pause" class="btn sim-only"><svg class="icon"><use href="#i-pause"/></svg><span>Pause</span></button>
         <button type="button" id="btn-tick" class="btn mono sim-only" title="Let 1 second pass">+1s</button>
         <button type="button" id="btn-reset" class="btn sim-only" title="Switch the board off and on with a cold oven. Settings go back to the firmware defaults."><svg class="icon"><use href="#i-reset"/></svg><span>Reset</span></button>
-        <label class="role sim-only" title="Sent with every command. Until sign-in arrives (P6) the firmware only checks it for tuning runs.">Role
+        <label class="role control" title="Sent with every command. Until sign-in arrives (P6) the firmware only checks it for tuning runs.">Role
           <select id="role" class="mono">
             <option value="guest">GUEST</option>
             <option value="operator" selected>OPERATOR</option>
@@ -65,7 +65,7 @@
   <div id="banner" hidden>
     <div class="bar">
       <span id="banner-text"></span>
-      <div class="group sim-only">
+      <div class="group control">
         <button type="button" class="btn small" data-cmd="clear_fault">ClearFault</button>
         <button type="button" class="btn small warn" data-cmd="reset_fault">ResetFault</button>
       </div>
@@ -109,7 +109,7 @@
             <div><span class="warn-text">Duty</span><b id="hud-duty"></b></div>
           </div>
         </div>
-        <div class="row wrap between run-bar sim-only">
+        <div class="row wrap between run-bar control">
           <div class="row wrap">
             <label class="muted small-text" for="profile">Profile</label>
             <select id="profile" class="mono"></select>
@@ -131,7 +131,7 @@
         </div>
 
         <div id="tab-control" class="tab" role="tabpanel">
-          <p class="board-only note">The board takes no commands over serial yet, so this view only shows what it reports.</p>
+          <p class="board-only note">This view only shows the text that the board prints. To command the board, start the page with <code>--board --control</code>.</p>
           <fieldset class="sub">
             <div class="row between"><h3>OverrideSetpoint (current segment only)</h3><span id="override-max" class="mono hint"></span></div>
             <div class="row wrap">
@@ -194,7 +194,7 @@
           </div>
           <div>
             <div class="row between"><div class="row"><h3>Fault register</h3><span id="mask" class="badge mono">0x0000</span></div>
-              <div class="row sim-only"><button type="button" class="btn small" data-cmd="clear_fault">ClearFault</button><button type="button" class="btn small warn" data-cmd="reset_fault">ResetFault</button></div></div>
+              <div class="row control"><button type="button" class="btn small" data-cmd="clear_fault">ClearFault</button><button type="button" class="btn small warn" data-cmd="reset_fault">ResetFault</button></div></div>
             <div id="fault-list"></div>
           </div>
           <fieldset class="sub">
@@ -210,7 +210,7 @@
         </div>
 
         <div id="tab-bus" class="tab" role="tabpanel" hidden>
-          <div class="sim-only">
+          <div class="control">
             <h3>System health</h3>
             <div id="systems" class="systems"></div>
           </div>
@@ -218,7 +218,7 @@
             <div class="row between"><h3>Events and commands</h3>
               <div class="row checks"><label><input type="checkbox" id="hide-ticks" checked> Hide 1 Hz messages</label><button type="button" id="btn-clear-log" class="btn small">Clear</button></div></div>
             <div id="log" class="mono" role="log"></div>
-            <form id="cli" class="row sim-only"><input id="cli-input" class="mono" autocomplete="off" spellcheck="false" aria-label="Command"
+            <form id="cli" class="row control"><input id="cli-input" class="mono" autocomplete="off" spellcheck="false" aria-label="Command"
               placeholder="start sac305 | override 190 | inject open | reset_fault"><button type="submit" class="btn primary">Send</button></form>
           </div>
         </div>

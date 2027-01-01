@@ -62,7 +62,8 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_user_types.cmake")
 add_library(ws_board STATIC
     "${REFLOW_BOARD_DIR}/board_init.c"
     boards/common/board_safety.c
-    boards/common/board_thermocouple.c)
+    boards/common/board_thermocouple.c
+    boards/common/board_link.c)
 target_include_directories(ws_board PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/boards/common"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
@@ -85,6 +86,15 @@ target_link_libraries(reflow_drivers
     PUBLIC ws-error-embedded-c
     PRIVATE reflow_warnings)
 
+# --- reflow_proto: the messages and their wire format. Plain C17, shared with the ESP32 and the
+# computer, so it may depend on nothing else in this project except the units in reflow_types.h.
+add_library(reflow_proto STATIC
+    src/protocol/reflow_proto/reflow_proto.c)
+target_include_directories(reflow_proto PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/reflow_proto"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/system")
+target_link_libraries(reflow_proto PRIVATE reflow_warnings)
+
 # --- reflow_core: hidden app implementation (HAL-free, PRIVATE internals) ----
 add_library(reflow_core STATIC
     src/app/app_api.c
@@ -92,7 +102,8 @@ add_library(reflow_core STATIC
     src/systems/safety_monitor/safety_monitor.c
     src/systems/oven_control/pid.c
     src/systems/oven_control/profile_engine.c
-    src/systems/oven_control/oven_control.c)
+    src/systems/oven_control/oven_control.c
+    src/systems/host_link/host_link.c)
 target_include_directories(reflow_core
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include/user"
@@ -103,10 +114,11 @@ target_include_directories(reflow_core
         "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/oven_control")
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/oven_control"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/host_link")
 target_link_libraries(reflow_core
     PUBLIC ws-error-embedded-c
-    PRIVATE reflow_warnings ws_board reflow_drivers ws-driver-max31855 ws-bus-embedded-c)
+    PRIVATE reflow_warnings reflow_proto ws_board reflow_drivers ws-driver-max31855 ws-bus-embedded-c)
 add_dependencies(reflow_core user_types)
 if(NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(reflow_core PRIVATE REFLOW_PLATFORM_HOST=1)
@@ -207,6 +219,7 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling")
     target_link_libraries(temp_sampling_test PRIVATE reflow_warnings
         reflow_core
+        reflow_proto
         ws-driver-max31855
         reflow_drivers
         ws-bus-embedded-c
@@ -222,21 +235,30 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
     target_link_libraries(safety_monitor_test PRIVATE reflow_warnings
         reflow_core
+        reflow_proto
         ws-bus-embedded-c
         unity)
     add_test(NAME safety_monitor_test COMMAND safety_monitor_test)
     set_tests_properties(safety_monitor_test PROPERTIES TIMEOUT 10)
 
-    foreach(_t pid_test profile_engine_test oven_control_test)
+    add_executable(reflow_proto_test
+        tests/reflow_proto_test.c)
+    target_link_libraries(reflow_proto_test PRIVATE reflow_warnings reflow_proto unity)
+    add_test(NAME reflow_proto_test COMMAND reflow_proto_test)
+    set_tests_properties(reflow_proto_test PROPERTIES TIMEOUT 10)
+
+    foreach(_t pid_test profile_engine_test oven_control_test host_link_test)
         add_executable(${_t} tests/${_t}.c)
         target_include_directories(${_t} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
             "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/oven_control")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/oven_control"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/host_link")
         target_link_libraries(${_t} PRIVATE reflow_warnings
             reflow_core
+            reflow_proto
             ws-bus-embedded-c
             unity)
         add_test(NAME ${_t} COMMAND ${_t})
@@ -254,6 +276,7 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
     target_link_libraries(sensing_safety_integration_test PRIVATE reflow_warnings
         reflow_core
+        reflow_proto
         ws-driver-max31855
         reflow_drivers
         ws_board
@@ -273,6 +296,7 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
     target_link_libraries(heater_safety_integration_test PRIVATE reflow_warnings
         reflow_core
+        reflow_proto
         reflow_drivers
         ws_board
         ws-bus-embedded-c
@@ -289,6 +313,7 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware")
     target_link_libraries(app_wiring_test PRIVATE reflow_warnings
         reflow_core
+        reflow_proto
         ws_board
         ws-hal-stm32f7-embedded-c
         unity)
@@ -298,11 +323,15 @@ else()
 
     # The whole application on a simulated oven, as a test and as a program to watch. Both use the
     # host-only hooks in app_test_hooks.h.
-    add_executable(control_loop_test tests/control_loop_test.c)
-    target_link_libraries(control_loop_test PRIVATE unity)
+    foreach(_t control_loop_test link_loop_test)
+        add_executable(${_t} tests/${_t}.c)
+        target_link_libraries(${_t} PRIVATE unity)
+    endforeach()
     add_executable(reflow_run_sim tests/sim/run_sim.c)
-    add_executable(reflow_ui_sim tests/sim/ui_sim.c)
-    foreach(_t control_loop_test reflow_run_sim reflow_ui_sim)
+    add_executable(reflow_ui_sim tests/sim/ui_sim.c tests/sim/ui_front.c)
+    add_executable(reflow_board_sim tests/sim/board_sim.c)
+    target_compile_definitions(reflow_board_sim PRIVATE _GNU_SOURCE=1)
+    foreach(_t control_loop_test link_loop_test reflow_run_sim reflow_ui_sim reflow_board_sim)
         target_include_directories(${_t} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include/system"
             "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware"
@@ -310,9 +339,11 @@ else()
             "${CMAKE_CURRENT_SOURCE_DIR}/src/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/temp_sampling"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/oven_control")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/oven_control"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/host_link")
         target_link_libraries(${_t} PRIVATE reflow_warnings
             reflow_core
+            reflow_proto
             ws-driver-max31855
             ws_board
             ws-bus-embedded-c
@@ -320,8 +351,10 @@ else()
         target_compile_definitions(${_t} PRIVATE REFLOW_PLATFORM_HOST=1)
         add_dependencies(${_t} user_types)
     endforeach()
-    add_test(NAME control_loop_test COMMAND control_loop_test)
-    set_tests_properties(control_loop_test PROPERTIES TIMEOUT 10)
+    foreach(_t control_loop_test link_loop_test)
+        add_test(NAME ${_t} COMMAND ${_t})
+        set_tests_properties(${_t} PROPERTIES TIMEOUT 10)
+    endforeach()
 
     # The browser simulator without the browser: reflow_ui_sim and the web bridge.
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -342,6 +375,7 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/src/systems/safety_monitor")
     target_link_libraries(reflow_sim PRIVATE reflow_warnings
         reflow_core
+        reflow_proto
         ws-driver-max31855
         reflow_drivers
         ws_board
@@ -349,6 +383,12 @@ else()
         ws-hal-stm32f7-embedded-c)
     target_compile_definitions(reflow_sim PRIVATE REFLOW_PLATFORM_HOST=1)
     add_dependencies(reflow_sim user_types)
+
+    # The computer's end of the link to a real board. It needs nothing from the application.
+    add_executable(reflow_link tests/sim/link_tool.c tests/sim/ui_front.c)
+    target_include_directories(reflow_link PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/config/firmware")
+    target_link_libraries(reflow_link PRIVATE reflow_warnings reflow_proto ws-error-embedded-c)
+    target_compile_definitions(reflow_link PRIVATE _GNU_SOURCE=1)
 
     add_custom_target(size-report
         COMMAND ${CMAKE_COMMAND} -E echo

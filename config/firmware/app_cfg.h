@@ -60,6 +60,16 @@
 #define WS_CFG_CONTROL_WINDOW_MIN_MS 1000u
 #define WS_CFG_CONTROL_WINDOW_MAX_MS 5000u
 
+/* Host link. A computer says "I am here" once a second; three missed ones raise LINK_LOST during a
+ * run (lead decision, 2027-01-01). The run itself continues. */
+#define WS_CFG_LINK_TIMEOUT_MS 3000u
+/* A command that took longer than this to arrive is refused, so that a StartRun stuck somewhere on
+ * the way cannot start the heater by surprise later. AbortRun is never too old. */
+#define WS_CFG_LINK_COMMAND_MAX_AGE_MS 1000u
+#define WS_CFG_LINK_TELEMETRY_PERIOD_MS 100u
+#define WS_CFG_LINK_SETTINGS_PERIOD_MS 1000u
+#define WS_CFG_FIRMWARE_VERSION "0.1.0"
+
 /* A user may only make the safety limits stricter (lead decision, 2026-12-30). The configured
  * values above are the loosest; these are the strictest that still leave a usable oven. */
 #define WS_CFG_SAFETY_FLOOR_MAX_TEMP_CENTI_C 15000

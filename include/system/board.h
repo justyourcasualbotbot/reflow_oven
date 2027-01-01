@@ -9,6 +9,7 @@
 #define WS_BOARD_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <ws/error/error.h>
@@ -46,6 +47,19 @@ ws_board_error_t ws_board_init(void);
 
 /** @brief Write a NUL-terminated diagnostic string to the board console. */
 ws_board_error_t ws_board_console_write(const char *msg);
+
+/**
+ * @brief Take up to @p cap bytes that arrived on the console line. Never waits.
+ *
+ * An interrupt stores them, so nothing is lost as long as this is called about every 170 ms.
+ */
+size_t ws_board_link_read(uint8_t *buf, size_t cap);
+
+/** @brief Queue bytes for the console line. Never waits; false (and nothing sent) if it is full. */
+bool ws_board_link_send(const uint8_t *buf, size_t len);
+
+/** @brief How often received data was lost since the last call. */
+uint32_t ws_board_link_take_lost(void);
 
 /** @brief Monotonic microseconds since boot (delegates to HAL timebase). */
 uint64_t ws_board_time_us(void);

@@ -4,8 +4,9 @@
 Run it through scripts/test.sh --sim-ui. It needs nothing but Python's standard library.
 
   simulator (default)  starts reflow_ui_sim, lets its time pass, and passes commands on to it.
-  --board              shows the serial telemetry of the real board. View only: the firmware takes
-                       no commands over serial yet.
+  --board              shows the text that the real board prints. View only, and sends nothing.
+  --board --control    connects to the real board through reflow_link, so the page can command it.
+                       Starting a run there switches the real heater output on.
 
 The page reads GET /events (server-sent events; each message is a JSON list) and sends one text
 command per POST /cmd. The bridge handles speed, pause, resume, tick and reset itself. Everything
@@ -39,6 +40,8 @@ SPEEDS = (1, 5, 10, 20)
 TICK_S = 0.1
 DEFAULT_PORT = 20740  # reserved for this page with portmap
 ROLES = ("role guest", "role operator", "role admin")
+LOOPBACK = ("127.0.0.1", "localhost")
+LOCAL_NAMES = (*LOOPBACK, "[::1]")  # the last one: through a tunnel
 COMMAND = re.compile(r"[a-z0-9_ .:+-]{1,400}")
 
 
@@ -335,15 +338,69 @@ class BoardParser:
         return [*out, frame]
 
 
+def publish_board_mode(hub, path, mode):
+    """The names and limits come from the simulator: it is built from the same firmware source."""
+    sim = SimProcess(path)
+    sim.close()
+    boot = [m for m in sim.boot if m["type"] == "boot"]
+    hub.publish([*boot, {"type": "pacing", "mode": mode, "speed": 1, "paused": False}])
+
+
+class LinkSource:
+    """The real board, watched and commanded through reflow_link (tests/sim/link_tool.c)."""
+
+    def __init__(self, hub, path, device):
+        self.hub = hub
+        publish_board_mode(hub, path, "link")
+        self.proc = subprocess.Popen(
+            [str(pathlib.Path(path).with_name("reflow_link")), "--json", device],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            start_new_session=True,  # ctrl-c ends the bridge first, which then ends this
+        )
+        self.lock = threading.Lock()
+
+    def start(self):
+        threading.Thread(target=self._listen, daemon=True).start()
+
+    def _listen(self):
+        for line in self.proc.stdout:
+            msg = json.loads(line)
+            if msg["type"] == "log":
+                print(f"{msg['t'] / 1000:9.1f} s  {msg['name']:22} {msg['text']}", flush=True)
+            self.hub.publish([msg])
+        text = f"The connection to the board ended (exit code {self.proc.wait()}). Start it again."
+        print(f"[sim-ui] {text}", flush=True)
+        self.hub.publish([{"type": "link", "up": False}, log_msg("err", "Link", text)])
+
+    def command(self, line):
+        if line.split()[:1] == ["quit"]:
+            return False
+        try:
+            with self.lock:
+                self.proc.stdin.write(line + "\n")
+                self.proc.stdin.flush()
+        except (OSError, ValueError):
+            pass  # _listen() reports how it ended
+        return True
+
+    def close(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+
+
 class BoardSource:
     """The real board, read through scripts/monitor.sh. It never sends anything."""
 
     def __init__(self, hub, path, monitor=None):
         self.hub = hub
-        sim = SimProcess(path)  # only for the names and limits of this firmware version
-        sim.close()
-        boot = [m for m in sim.boot if m["type"] == "boot"]
-        hub.publish([*boot, {"type": "pacing", "mode": "board", "speed": 1, "paused": False}])
+        publish_board_mode(hub, path, "board")
         self.proc = subprocess.Popen(
             monitor or [str(ROOT / "scripts/monitor.sh")],
             cwd=ROOT,
@@ -366,7 +423,7 @@ class BoardSource:
         self.proc.stdout.close()
         text = f"The serial monitor stopped (exit code {self.proc.wait()})."
         print(f"[sim-ui] {text}", flush=True)
-        self.hub.publish([log_msg("err", "Board", text, parser.t)])
+        self.hub.publish([{"type": "link", "up": False}, log_msg("err", "Board", text, parser.t)])
 
     def command(self, _line):
         return False
@@ -389,6 +446,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     timeout = 30  # seconds a silent or stuck browser may hold a thread
     hub = None
     source = None
+    loopback = False  # listening on this computer only
 
     def log_message(self, *_args):
         pass
@@ -439,8 +497,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._reply(400, b"bad request\n")
             return
         line = self.rfile.read(int(length)).decode("ascii", "replace").strip().lower()
-        # A page from another site cannot set this header, so it cannot press buttons here.
-        if self.headers.get("X-Reflow-Sim") != "1":
+        # A page from another site cannot set this header, so it cannot press buttons here. Nor can
+        # one that made its own name point to this computer: then the name in Host is wrong.
+        name = re.sub(r":\d*$", "", self.headers.get("Host", "").lower())
+        if self.headers.get("X-Reflow-Sim") != "1" or (self.loopback and name not in LOCAL_NAMES):
             self._reply(403, b"forbidden\n")
         elif not COMMAND.fullmatch(line) or not self.source.command(line):
             self._reply(400, b"not a command\n")
@@ -467,6 +527,12 @@ def open_server(host, port):
 def main():
     ap = argparse.ArgumentParser(prog="scripts/test.sh --sim-ui", description="Browser simulator.")
     ap.add_argument("--board", action="store_true", help="show the real board (view only)")
+    ap.add_argument(
+        "--control",
+        action="store_true",
+        help="with --board: also command it. StartRun then switches the real heater output on",
+    )
+    ap.add_argument("--device", default="/dev/ttyACM0", help="with --control (default: %(default)s)")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help="default: %(default)s")
     ap.add_argument("--bind", help="address to listen on (default: this computer only)")
     ap.add_argument("--sim", default=ROOT / "build/host-debug/reflow_ui_sim", help=argparse.SUPPRESS)
@@ -475,17 +541,26 @@ def main():
     # A container's own loopback cannot be reached from outside, but its address can.
     in_container = os.path.exists("/.dockerenv")
     host = args.bind or ("0.0.0.0" if in_container else "127.0.0.1")
+    if args.control and not args.board:
+        ap.error("--control needs --board")
+    if args.control and host not in LOOPBACK:
+        ap.error("--control has no login, so it only listens on this computer. Use an SSH tunnel")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     hub = Hub()
     server = open_server(host, args.port)
-    source = (BoardSource if args.board else SimSource)(hub, args.sim)
-    Handler.hub, Handler.source = hub, source
+    if args.control:
+        source = LinkSource(hub, args.sim, args.device)
+    else:
+        source = (BoardSource if args.board else SimSource)(hub, args.sim)
+    Handler.hub, Handler.source, Handler.loopback = hub, source, host in LOOPBACK
     source.start()
     shown = host
     if host == "0.0.0.0":
         shown = socket.gethostbyname(socket.gethostname()) if in_container else socket.gethostname()
     what = "the real board (view only)" if args.board else "the simulated oven"
+    if args.control:
+        what = "the real board WITH CONTROL: StartRun switches the heater output on"
     print(f"[sim-ui] showing {what}")
     print(f"[sim-ui] open http://{shown}:{server.server_port}/   (ctrl-c stops it)", flush=True)
     try:

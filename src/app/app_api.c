@@ -6,7 +6,7 @@
  * behavioral driver/system headers, and non-HAL base libraries. Wires board
  * startup, MAX31855 sensing, temp_sampling, safety_monitor, oven_control, heater_output, and bus
  * once at boot. The heater stays disabled until a StartRun command reaches oven_control, and the
- * abort button (B1) ends a run.
+ * abort button (B1) ends a run. host_link brings commands from a computer and reports back.
  */
 #include <stdbool.h>
 #include <stddef.h>
@@ -21,6 +21,7 @@
 #include <app_test_hooks.h>
 #endif
 #include <heater_output.h>
+#include <host_link.h>
 #include <oven_control.h>
 #include <reflow_events.h>
 #include <safety_monitor.h>
@@ -40,6 +41,7 @@ static ws_bus_t s_bus;
 static ws_temp_sampling_t s_temp_sampling;
 static ws_safety_monitor_t s_safety_monitor;
 static ws_oven_control_t s_oven_control;
+static ws_host_link_t s_host_link;
 static ws_heater_output_t s_heater;
 static ws_max31855_t s_thermocouple;
 static volatile bool s_abort_seen = false; /**< B1 was pressed; also set by the heater tick. */
@@ -63,6 +65,11 @@ ws_oven_control_t *ws_app_test_oven_control(void)
 const ws_safety_monitor_t *ws_app_test_safety_monitor(void)
 {
     return &s_safety_monitor;
+}
+
+const ws_host_link_t *ws_app_test_host_link(void)
+{
+    return &s_host_link;
 }
 
 void ws_app_test_keep_running(bool keep)
@@ -143,8 +150,9 @@ static bool s_run_active(void *ctx)
 }
 
 /**
- * Turn a press of B1 into AbortRun. Repeats every turn until the run is over, so a full command
- * queue only delays it. Holding the button also ends a run that starts meanwhile.
+ * Turn a press of B1 into AbortRun, every turn until the run is over. The command queue has room
+ * for it whatever a computer sends (WS_HOST_LINK_COMMANDS_PER_STEP). Holding the button also ends a
+ * run that starts meanwhile.
  */
 static void s_poll_abort_button(void)
 {
@@ -161,6 +169,16 @@ static void s_poll_abort_button(void)
     const ws_abort_run_cmd_t cmd = { .actor = { .role = (uint8_t)WS_ROLE_SYSTEM } };
     const ws_msg_header_t hdr = { .type = WS_CMD_ABORT_RUN, .source = "abort_button" };
     (void)ws_bus_publish(&s_bus, &hdr, &cmd, (uint16_t)sizeof(cmd));
+}
+
+/** Copy a text into a fixed field, cut to fit. */
+static void s_set_text(char *dst, size_t size, const char *text)
+{
+    size_t i = 0u;
+    for (; i + 1u < size && text[i] != '\0'; ++i) {
+        dst[i] = text[i];
+    }
+    dst[i] = '\0';
 }
 
 static bool s_thermocouple_init(void)
@@ -192,9 +210,118 @@ static bool s_heater_init(void)
            WS_OK(ws_board_heater_tick_init(WS_CFG_HEATER_TICK_MS, s_heater_tick, &s_heater));
 }
 
+/* --- What host_link reports to the computer --- */
+
+static bool s_link_run_active(void)
+{
+    return s_run_active(&s_oven_control);
+}
+
+static void s_link_telemetry(ws_proto_telemetry_t *out)
+{
+    uint16_t latched = 0u;
+    for (unsigned code = 1u; code <= (unsigned)WS_FAULT_LAST; ++code) {
+        if (ws_safety_monitor_requires_reset(&s_safety_monitor, (ws_fault_code_t)code)) {
+            latched |= (uint16_t)(1u << code);
+        }
+    }
+    const ws_oven_control_status_t oven = ws_oven_control_status(&s_oven_control);
+    ws_temp_sample_msg_t sample = { 0 };
+    const bool sampled = ws_temp_sampling_last_sample(&s_temp_sampling, &sample);
+    *out = (ws_proto_telemetry_t){
+        .temp_centi_c = sample.temp_centi_c,
+        .raw_centi_c = sample.raw_temp_centi_c,
+        .internal_centi_c = sample.internal_centi_c,
+        .setpoint_centi_c = oven.setpoint_centi_c,
+        .target_centi_c = oven.target_centi_c,
+        .peak_centi_c = oven.peak_centi_c,
+        .run_ms = oven.run_ms,
+        .fault_mask = ws_safety_monitor_active_mask(&s_safety_monitor),
+        .latched_mask = latched,
+        .duty_permille = oven.duty_permille,
+        .validity = sampled ? sample.validity : WS_PROTO_NO_SAMPLE,
+        .flags = (uint8_t)((oven.run_active ? WS_PROTO_TLM_RUN_ACTIVE : 0u) |
+                           (oven.wants_heat ? WS_PROTO_TLM_WANTS_HEAT : 0u) |
+                           (ws_board_ssr_is_on() ? WS_PROTO_TLM_SSR_ON : 0u) |
+                           (oven.overridden ? WS_PROTO_TLM_OVERRIDDEN : 0u) |
+                           (oven.tuning ? WS_PROTO_TLM_TUNING : 0u)),
+        .phase = (uint8_t)oven.phase,
+        .profile_id = oven.profile_id,
+        .selected_id = oven.selected_id,
+        .segment_index = oven.segment_index,
+        .temp_health = (uint8_t)s_temp_sampling.health.state,
+        .safety_health = (uint8_t)s_safety_monitor.health.state,
+        .oven_health = (uint8_t)s_oven_control.health.state,
+    };
+}
+
+static void s_link_settings(ws_proto_settings_t *out)
+{
+    const ws_oven_control_status_t oven = ws_oven_control_status(&s_oven_control);
+    const ws_profile_limits_t limits = ws_oven_control_limits(&s_oven_control);
+    *out = (ws_proto_settings_t){
+        .gains = oven.gains,
+        .limits = ws_safety_monitor_limits(&s_safety_monitor),
+        .cal_offset_centi_c = ws_temp_sampling_cal_offset(&s_temp_sampling),
+        .max_target_centi_c = limits.max_target_centi_c,
+        .max_ramp_centi_c_per_s = limits.max_ramp_centi_c_per_s,
+        .window_ms = oven.window_ms,
+    };
+    for (uint8_t id = WS_PROFILE_ID_SAC305; id <= WS_PROFILE_ID_RAM; ++id) {
+        ws_profile_t profile;
+        if (ws_oven_control_get_profile(&s_oven_control, id, &profile)) {
+            out->usable_profiles |= (uint8_t)(1u << id);
+        }
+    }
+}
+
+/** Also those the limits rule out now, so a screen can show what is blocked. */
+static bool s_link_profile(uint8_t id, ws_profile_t *out)
+{
+    return ws_oven_control_stored_profile(&s_oven_control, id, out);
+}
+
+static ws_host_link_cfg_t s_host_link_cfg(void)
+{
+    ws_host_link_cfg_t cfg = {
+        .bus = &s_bus,
+        .now_us = ws_board_time_us,
+        .line = {
+            .read = ws_board_link_read,
+            .send = ws_board_link_send,
+            .take_lost = ws_board_link_take_lost,
+        },
+        .source = {
+            .run_active = s_link_run_active,
+            .telemetry = s_link_telemetry,
+            .settings = s_link_settings,
+            .profile = s_link_profile,
+        },
+        .info = { .protocol = WS_PROTO_VERSION, .firmware = WS_CFG_FIRMWARE_VERSION },
+        .timeout_ms = WS_CFG_LINK_TIMEOUT_MS,
+        .command_max_age_ms = WS_CFG_LINK_COMMAND_MAX_AGE_MS,
+        .telemetry_period_ms = WS_CFG_LINK_TELEMETRY_PERIOD_MS,
+        .settings_period_ms = WS_CFG_LINK_SETTINGS_PERIOD_MS,
+    };
+    s_set_text(cfg.info.board, sizeof(cfg.info.board), ws_board_name());
+    s_set_text(cfg.info.reset_cause, sizeof(cfg.info.reset_cause), ws_board_reset_cause());
+    return cfg;
+}
+
+/** LD2: a computer is connected. LD3: steady for a fault, blinking when the computer got lost. */
+static void s_show_leds(void)
+{
+    const ws_link_state_t link = ws_host_link_state(&s_host_link);
+    const bool blink = ((ws_board_time_us() / UINT64_C(500000)) % 2u) == 0u;
+    ws_board_led_set(WS_BOARD_LED_LINK, link == WS_LINK_UP);
+    ws_board_led_set(WS_BOARD_LED_FAULT, ws_safety_monitor_active_mask(&s_safety_monitor) != 0u ||
+                                             (link == WS_LINK_LOST && blink));
+}
+
 /** Stop whatever is running, then latch the heater OFF. Stopping a stopped system is harmless. */
 static void s_stop_systems(void)
 {
+    (void)ws_host_link_vtable()->stop(&s_host_link);
     (void)ws_oven_control_vtable()->stop(&s_oven_control);
     (void)ws_safety_monitor_vtable()->stop(&s_safety_monitor);
     (void)ws_temp_sampling_vtable()->stop(&s_temp_sampling);
@@ -292,8 +419,9 @@ static const char *s_phase_str(ws_profile_phase_t phase)
 static void s_emit_target_telemetry(void)
 {
     const ws_time_ms_t now_ms = (ws_time_ms_t)(ws_board_time_us() / UINT64_C(1000));
-    if ((uint32_t)(now_ms - s_last_telemetry_ms) < 1000u) {
-        return;
+    if ((uint32_t)(now_ms - s_last_telemetry_ms) < 1000u ||
+        ws_host_link_state(&s_host_link) == WS_LINK_UP) {
+        return; /* a connected computer gets the same values from host_link */
     }
     s_last_telemetry_ms = now_ms;
 
@@ -449,14 +577,17 @@ ws_app_error_t ws_app_start(void)
     const ws_isystem_t *temp = ws_temp_sampling_vtable();
     const ws_isystem_t *safety = ws_safety_monitor_vtable();
     const ws_isystem_t *oven = ws_oven_control_vtable();
+    const ws_isystem_t *link = ws_host_link_vtable();
+    const ws_host_link_cfg_t link_cfg = s_host_link_cfg();
     if (WS_FAILED(temp->initialize(&s_temp_sampling, &temp_cfg, NULL, 0u)) ||
         WS_FAILED(safety->initialize(&s_safety_monitor, &safety_cfg, NULL, 0u)) ||
         WS_FAILED(oven->initialize(&s_oven_control, &oven_cfg, NULL, 0u)) ||
+        WS_FAILED(link->initialize(&s_host_link, &link_cfg, NULL, 0u)) ||
         WS_FAILED(temp->start(&s_temp_sampling)) || WS_FAILED(safety->start(&s_safety_monitor)) ||
-        WS_FAILED(oven->start(&s_oven_control))) {
+        WS_FAILED(oven->start(&s_oven_control)) || WS_FAILED(link->start(&s_host_link))) {
         s_stop_systems();
         return WS_ERR(ws_app_error_t, WS_APP_SYSTEM_INIT_FAILED, WS_SEVERITY_FATAL,
-                      "sensing, safety or oven control startup failed", "ws_app.start");
+                      "startup of a system failed", "ws_app.start");
     }
 
     if (WS_FAILED(ws_board_watchdog_start(WS_CFG_WATCHDOG_TIMEOUT_MS))) {
@@ -469,7 +600,7 @@ ws_app_error_t ws_app_start(void)
     s_hello_emitted = false;
     s_abort_seen = false;
     ws_board_led_set(WS_BOARD_LED_STATUS, true);
-    ws_board_led_set(WS_BOARD_LED_FAULT, ws_safety_monitor_active_mask(&s_safety_monitor) != 0u);
+    s_show_leds();
 #if !defined(REFLOW_PLATFORM_HOST)
     s_last_telemetry_ms = (ws_time_ms_t)(ws_board_time_us() / UINT64_C(1000));
 #endif
@@ -507,6 +638,7 @@ ws_app_status_t ws_app_status(void)
     if (s_running) {
         /* The last unhealthy one supplies the detail, so safety goes last. */
         const ws_health_status_t health[] = {
+            s_host_link.vtable->health(&s_host_link),
             s_oven_control.vtable->health(&s_oven_control),
             s_temp_sampling.vtable->health(&s_temp_sampling),
             s_safety_monitor.vtable->health(&s_safety_monitor),
@@ -544,7 +676,10 @@ void ws_app_step(void)
         /* The only feed: sensing, every safety check, and control completed this turn. */
         ws_board_watchdog_feed();
     }
-    ws_board_led_set(WS_BOARD_LED_FAULT, ws_safety_monitor_active_mask(&s_safety_monitor) != 0u);
+    /* Last, and not part of the feed: the oven must not depend on the computer. What it sends now
+     * is handled in the next turn. */
+    (void)ws_host_link_step(&s_host_link);
+    s_show_leds();
 
 #if defined(REFLOW_PLATFORM_HOST)
     /* On host smoke runs, stop cleanly after emitting the hello banner and one step. */

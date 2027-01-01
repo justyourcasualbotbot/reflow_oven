@@ -2,7 +2,7 @@
 
 Reflow-oven controller firmware in C17. It runs on a **NUCLEO-F767ZI**. The STM32F746G-DISCO board support is kept building for the planned touchscreen (Phase 6). FreeRTOS is planned; today the firmware is a simple loop.
 
-**Safety:** nothing turns the heater on yet. Read `hardware/safety/` before connecting mains.
+**Safety:** a computer on the serial port can start a run, which switches the heater output on. Read `hardware/safety/` before connecting mains.
 
 ## Canonical commands
 
@@ -13,6 +13,7 @@ scripts/build.sh [<preset>|all]        # default: host-debug; --help lists the p
 scripts/test.sh                        # host tests on every host preset, one of them with sanitizers
 scripts/test.sh --sim                  # try the firmware on the PC, no board needed
 scripts/test.sh --sim-ui               # the firmware on a simulated oven, in the browser
+scripts/test.sh --link                 # watch and command the real board from the terminal
 scripts/flash.sh [target-debug|target-release]
 scripts/monitor.sh                     # serial output from the board
 scripts/lint.sh
@@ -33,7 +34,8 @@ Before the first build, and after any change to `deps.json`, fetch the pinned li
 | `include/user/` | Public app contract (`user_api.h`). `user_types.h` is generated in the build folder from the headers listed in `cmake/generate_user_types.cmake` |
 | `include/system/` | Internal contracts (`isystem.h`, `board.h`, `reflow_types.h`) |
 | `src/app/app_api.c` | Hidden application implementation (HAL-free) |
-| `src/systems/` | `temp_sampling`, `safety_monitor` and `oven_control` (runs reflow profiles and controls the heat), which talk over the message bus |
+| `src/systems/` | `temp_sampling`, `safety_monitor`, `oven_control` (runs reflow profiles and controls the heat) and `host_link` (a computer on the serial port), which talk over the message bus |
+| `src/protocol/reflow_proto/` | Every message of the oven and its wire format, shared with the computer and the later ESP32. Described in `docs/protocol_host_link.md` |
 | `src/drivers/` | Drivers still private to this project (`heater_output`). Look in the [driver catalog](https://github.com/ws-base-libs/ws-drivers-embedded-c/blob/main/CATALOG.md) before adding one |
 | `boards/<board>/`, `boards/common/` | Per-board `board_init.c` (`ws_board` target, private HAL), linker script, memory map |
 | `config/firmware/` | Tier-1 compile-time firmware config (`app_cfg.h`) |

@@ -128,7 +128,7 @@ static void test_an_idle_oven_stays_off(void)
 {
     s_run_seconds(120u);
     TEST_ASSERT_EQUAL_UINT32(0u, s_sim.ssr_on_ms);
-    TEST_ASSERT_EQUAL_UINT8(3u, ws_app_status().healthy_systems);
+    TEST_ASSERT_EQUAL_UINT8(4u, ws_app_status().healthy_systems);
     TEST_ASSERT_EQUAL_UINT8(0u, ws_app_status().degraded_systems);
 }
 

@@ -770,6 +770,7 @@ ws_oven_control_status_t ws_oven_control_status(const ws_oven_control_t *sys)
         return (ws_oven_control_status_t){ 0 };
     }
     const ws_profile_engine_t *eng = &sys->engine;
+    const bool known_clock = sys->cfg.now_us != NULL;
     return (ws_oven_control_status_t){
         .run_active = eng->active,
         .wants_heat = ws_profile_engine_wants_heat(eng),
@@ -778,12 +779,31 @@ ws_oven_control_status_t ws_oven_control_status(const ws_oven_control_t *sys)
         .segment_index = eng->active ? eng->segment_index : (uint8_t)0u,
         .phase = ws_profile_engine_phase(eng),
         .setpoint_centi_c = eng->active ? eng->setpoint_centi_c : 0,
+        .target_centi_c = eng->active ? ws_profile_engine_target(eng) : 0,
+        .peak_centi_c = eng->active ? eng->peak_centi_c : 0,
+        .run_ms = (eng->active && known_clock) ? s_now_ms(sys) - eng->run_start_ms : 0u,
         .duty_permille = sys->duty_permille,
         .overridden = eng->active && eng->overridden,
         .tuning = eng->active && sys->tuning,
         .gains = sys->gains,
         .window_ms = sys->window_ms,
     };
+}
+
+ws_profile_limits_t ws_oven_control_limits(const ws_oven_control_t *sys)
+{
+    return (sys != NULL) ? sys->limits : (ws_profile_limits_t){ 0 };
+}
+
+bool ws_oven_control_stored_profile(const ws_oven_control_t *sys, uint8_t id, ws_profile_t *out)
+{
+    const ws_profile_t *profile =
+        (id == WS_PROFILE_ID_RAM && sys != NULL) ? &sys->ram_profile : ws_profile_builtin(id);
+    if (sys == NULL || out == NULL || profile == NULL || profile->id != id) {
+        return false;
+    }
+    *out = *profile;
+    return true;
 }
 
 bool ws_oven_control_get_profile(const ws_oven_control_t *sys, uint8_t id, ws_profile_t *out)

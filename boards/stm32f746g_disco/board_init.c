@@ -9,6 +9,7 @@
  */
 #include <app_cfg.h>
 #include <board.h>
+#include <board_link.h>
 #include <board_pins.h>
 #include <board_safety.h>
 
@@ -86,7 +87,7 @@ ws_board_error_t ws_board_init(void)
         return WS_ERR(ws_board_error_t, WS_BOARD_CONSOLE_INIT_FAILED, WS_SEVERITY_FATAL,
                       WS_BOARD_CONSOLE_UART_NAME " VCP init failed", "ws_board.init");
     }
-    return WS_ERR_OK(ws_board_error_t);
+    return ws_board_link_init(&s_console);
 }
 
 ws_board_error_t ws_board_console_write(const char *msg)
