@@ -19,6 +19,7 @@ jobs:
   gates:
     name: build / test / lint / format
     runs-on: ubuntu-latest
+    timeout-minutes: 30 # a stuck download must not run for the 6 hours GitHub allows by default
     steps:
       - name: Checkout reflow_oven
         uses: actions/checkout@v4
@@ -30,8 +31,36 @@ jobs:
           ref: v0.2.0 # fixes the exact compiler and tools; the Dockerfile there pins every package
           path: ws-workspaces/stm32
 
+      # Building the image downloads the whole toolchain (4 to 9 minutes, sometimes much longer), so
+      # the finished image is kept. The Dockerfile pins every package, so its hash names the contents.
+      - name: Look for the saved workspace image
+        id: image
+        uses: actions/cache/restore@v6
+        with:
+          path: stm32-image.tar.zst
+          key: stm32-image-${{ runner.arch }}-${{ hashFiles('ws-workspaces/stm32/Dockerfile') }}
+
+      - name: Load the saved workspace image
+        if: steps.image.outputs.cache-hit == 'true'
+        run: |
+          set -o pipefail
+          zstd -dc stm32-image.tar.zst | docker load
+          rm stm32-image.tar.zst
+
       - name: Build workspace image (ws-workspaces-stm32:latest)
-        run: docker build -t ws-workspaces-stm32:latest ws-workspaces/stm32
+        if: steps.image.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          docker build -t ws-workspaces-stm32:latest ws-workspaces/stm32
+          docker save ws-workspaces-stm32:latest | zstd -T0 -q -o stm32-image.tar.zst
+
+      # Saved here, not at the end, so a failing test does not throw the image away.
+      - name: Save the workspace image
+        if: steps.image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: stm32-image.tar.zst
+          key: ${{ steps.image.outputs.cache-primary-key }}
 
       - name: "Gate 1: build host + target presets and check flash/RAM budgets"
         run: docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e WS_WORKSPACE=stm32 ws-workspaces-stm32:latest bash scripts/build.sh all
