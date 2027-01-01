@@ -260,7 +260,7 @@
 - **Tests:** segment transitions, end-of-profile, invalid profile rejection (`PROFILE_INVALID`), a default profile outside the limits is refused with a warning (`PROFILE_OUT_OF_RANGE`), RAM profile update round-trip. Full runs of both built-in profiles next to the real `safety_monitor`.
 - **Depends:** P0.S3.T2.
 
-**P3.S2.T2 — PID + heater window + override + Tier-2 settings *(software complete 2026-12-30; awaiting lead approval)***
+**P3.S2.T2 — PID + heater window + override + Tier-2 settings *(COMPLETE 2027-01-01)***
 - **Deliverable:** PID at 1 Hz on a simulated oven (convergence, anti-windup), driving the 2 s heater window; `OverrideSetpoint` (current segment only, never persisted); settings commands for the Tier-2 whitelist (PID gains and window length, TC offset, safety limits); physical `B1` (`PC13`) abort wired to `AbortRun`; `oven_control` started by the app.
 - **Outputs:** `src/systems/oven_control/{pid,oven_control,profile_engine}.*`, `src/app/app_api.c`, settings commands in `safety_monitor` and `temp_sampling`, `ws_heater_output_set_window()`, `src/include/app_test_hooks.h` (host only), `tests/{pid,control_loop}_test.c`, `tests/sim/{oven_plant.h,app_on_oven.h,run_sim.c}`, browser simulator `tests/sim/ui_sim.c` and `tests/sim/ui/` (added 2026-12-31 at the lead's request). There is no `scheduler.*`: `heater_output` (`P3.S1.T1`) already does the time-proportional window.
 - **Tests:** the real application runs both built-in profiles on a simulated oven; override ends with its segment, and repeated overrides cannot outlast the segment's time limit; a stalled loop loses the heater (`F5`); button, broken probe and fallen-out probe each end a run.

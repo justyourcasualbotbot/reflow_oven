@@ -353,3 +353,19 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/test_guide.md (S3-SIM-2)
 - commit: see branch P3.S2.T2-control-loop
 - notes: lead decision: `--sim-ui` listens on 20740, reserved with `portmap` as `reflow-oven-sim-ui`, and the lead's computer reaches it through a tunnel from its own port 20000. Port 20000 on the development machine belongs to another project. A busy port is now an error instead of a move to the next free one, which a tunnel would not follow and which could take a port reserved for something else. Not reviewed by another model: a small change to host tooling.
+
+## P3.S2.T2 — correction: same tunnel port at both ends
+- date: 2026-12-31
+- outcome: done
+- tests: none needed (documentation only)
+- handoff: docs/test_guide.md (S3-SIM-2)
+- commit: see branch P3.S2.T2-control-loop
+- notes: replaces the tunnel described in the entry above. Lead decision: the simulator uses port 20740 on both machines, `ssh -L 20740:127.0.0.1:20740 <user>@<host>`, because port 20000 will be forwarded for the other project.
+
+## P3.S2.T2 — closeout: approved by the lead
+- date: 2027-01-01
+- outcome: done
+- tests: S3-HW-4 passed on the NUCLEO-F767ZI SELV bench (firmware of 68d32b4; only a comment in the firmware source has changed since). The lead tried the browser simulator and approved it. CI green on b29fcc3; 13/13 suites on four host presets, all target presets build, clang-tidy 0 findings. A real run on the board is not tested: nothing can start one there until P3.S3.T1
+- handoff: docs/project_plan.md (notes for P3.S3.T1, P3.S4.T1 and P6 under P3.S2.T2)
+- commit: see branch P3.S2.T2-control-loop
+- notes: lead approved the merge to main (Gate 4). Two comments from the last engine review are corrected, in `profile_engine.c` and its test. Left as it is: a hold that starts right at the end of the allowed 120 s lateness, in a segment to the highest target, can end less than 100 ms early. Open: the PID gains are provisional until they are tuned on the dummy load (P3.S4.T1).
