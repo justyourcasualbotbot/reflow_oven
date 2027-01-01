@@ -77,7 +77,7 @@ static void test_segments_ramp_hold_and_advance(void)
     TEST_ASSERT_EQUAL(WS_PROFILE_STEP_NONE, s_step(10000, 76000u + 19999u));
     TEST_ASSERT_EQUAL(WS_PROFILE_STEP_SEGMENT_CHANGED, s_step(9800, 96000u));
 
-    /* The second ramp continues from the first target, whatever the oven reads. */
+    /* The second ramp continues from the first target when the oven reads a little less. */
     TEST_ASSERT_EQUAL_UINT8(1u, s_eng.segment_index);
     TEST_ASSERT_EQUAL(WS_PHASE_REFLOW, ws_profile_engine_phase(&s_eng));
     TEST_ASSERT_EQUAL_INT32(10000, s_eng.setpoint_centi_c);

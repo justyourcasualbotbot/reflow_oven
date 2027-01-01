@@ -215,7 +215,8 @@ ws_profile_step_t ws_profile_engine_step(ws_profile_engine_t *eng, ws_temp_centi
     }
 
     const ws_profile_segment_t *seg = &eng->profile.segments[eng->segment_index];
-    /* Only overrides can get here: each part of a normal segment ends within its own limit. */
+    /* In practice only overrides run out of time. A normal segment to the highest target that
+     * arrives at the very end of the allowed lateness can lose the last moment of its hold. */
     const bool out_of_time = (uint32_t)(now_ms - eng->segment_entered_ms) >= eng->segment_budget_ms;
     if (!eng->holding) {
         const uint32_t elapsed_ms = (uint32_t)(now_ms - eng->segment_start_ms);
