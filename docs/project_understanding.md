@@ -62,7 +62,7 @@ Bus-mediated pub/sub (base §4–§5): systems know data, never each other's beh
 
 ### 3.2 Event / command catalog (draft — names normative)
 
-**Events (past tense, broadcast):** `TemperatureSampled` (°C ×100, validity, timestamp) · `PhaseChanged` (segment index, phase label) · `RunStarted` (profile id, actor) · `RunCompleted` (profile id, peak temperature, duration) · `RunAborted` (actor, reason, fault code) · `SetpointOverridden` (target, actor; ends with the segment) · `FaultRaised` / `FaultCleared` (code, severity) · `ProfileSelected` / `ProfileSaved` / `ProfileDeleted` / `ProfileListChanged` · `LogFinalized` (run file ref) · `UserSignedIn` / `UserSignedOut` (role) · `CardMounted` / `CardRemoved` · `LinkStatusChanged` (transport, state) · `HealthChanged` (system, status) · `CommandRejected` (command, error code of the system in the header's source, actor; answers a refused command with its correlation id) · `HeaterWindowUpdated` (on/off, duty) · `ControlSettingsChanged` / `SafetyLimitsChanged` / `TempCalChanged` (new values, actor).
+**Events (past tense, broadcast):** `TemperatureSampled` (°C ×100, validity, timestamp) · `PhaseChanged` (segment index, phase label) · `RunStarted` (profile id, actor) · `RunCompleted` (profile id, peak temperature, duration) · `RunAborted` (actor, reason, fault code) · `SetpointOverridden` (target, actor; ends with the segment) · `FaultRaised` / `FaultCleared` (code, severity) · `ProfileSelected` / `ProfileSaved` / `ProfileDeleted` / `ProfileListChanged` · `LogFinalized` (run file ref) · `UserSignedIn` / `UserSignedOut` (role) · `CardMounted` / `CardRemoved` · `LinkStatusChanged` (state, length of the silence) · `HealthChanged` (system, status) · `CommandRejected` (command, error code of the system in the header's source, actor; answers a refused command with its correlation id) · `HeaterWindowUpdated` (on/off, duty) · `ControlSettingsChanged` / `SafetyLimitsChanged` / `TempCalChanged` (new values, actor).
 
 **Commands (imperative, single handler, correlation id where answered):** `StartRun` (profile id, tuning flag, actor) → `RunStarted`/error · `AbortRun` (actor) · `SelectProfile` (id, actor) · `OverrideSetpoint` (°C ×100 or clear, actor) · `SaveProfile` (record, actor) · `DeleteProfile` (id, actor) · `ClearFault` / `ResetFault` (code, actor) · `GetStatus` (actor) · `SignIn` / `SignOut` (account, PIN) · `CreateAccount` / `DeleteAccount` (actor, target) · `UpdateSettings` = `SetControlSettings` / `SetSafetyLimits` / `SetTempCalOffset` (one per owning system) · `DeleteRunLog` (id, actor). Request/response is a pattern over the bus with correlation ids (base §5) — no second channel.
 
@@ -195,7 +195,7 @@ Lifecycle (every system): `INIT_FAILED`, `CONFIG_INVALID`, `BUS_OVERFLOW`, `TIME
 | `profile_store` | `PROFILE_CORRUPT`, `STORAGE_FULL`, `WRITE_FAILED` |
 | `run_logger` | `LOG_WRITE_FAILED`, `LOG_CHECK_FAILED`, `INDEX_CORRUPT` |
 | `access_control` | `AUTH_FAILED`, `PERMISSION_DENIED`, `ACCOUNT_EXISTS`, `ACCOUNT_MISSING` |
-| `host_link` | `FRAME_MALFORMED`, `CRC_MISMATCH`, `TX_TIMEOUT`, `LINK_LOST`, `UNKNOWN_COMMAND` |
+| `host_link` | `FRAME_MALFORMED`, `CRC_MISMATCH` (only counted), `TX_TIMEOUT`, `LINK_LOST`, `UNKNOWN_COMMAND`, `BUSY`, `BAD_ACTOR`, `STALE_COMMAND` |
 | `storage` / `gui` | `CARD_MISSING`, `CARD_REMOVED`, `FS_MOUNT_FAILED`, `STORAGE_LOW` / `RENDER_OVERRUN` |
 
 ## 11. Library Decisions (base §8)
@@ -269,5 +269,10 @@ Cross-cutting every phase: role-aware contracts (actor fields + permission seams
   2. **Safety limits:** a user may only make them stricter than the build (280 °C, 240 °C/min, 1 s). Profile limits follow at today's distance (30 °C, 1 °C/s), so a profile that no longer fits is blocked with the warning. Strictest accepted values, chosen by the agent to keep the oven usable: 150 °C, 120 °C/min, 0.5 s.
   3. **Calibration offset:** within ±10 °C.
   4. **Settings during a run:** refused. Exception: in a tuning run, which only an admin can start, an admin may change the PID gains.
+- **2027-01-01 Host Link Decisions (RATIFIED by Lead, `P3.S3.T1`):**
+  1. **`LINK_LOST`:** raised after 3 s of silence during a run (three missed messages). The run continues, as decided on 2026-12-09.
+  2. **Test tool:** the simulator's browser page can also control the real board, through `reflow_link`. View only stays the default; control needs `--board --control`, asks before every start, and only listens on this computer. For the SELV bench only.
+  3. **UART:** the interrupt-driven mode went into the public `ws-hal-stm32f7-embedded-c` (`v0.7.0`), not into this project.
+  4. **Chosen by the agent:** the protocol library stays in this project; outside a run a silent computer is no alert; `LD3` blinks for `LINK_LOST` and is steady for a fault; the 1 Hz console text pauses while a computer is connected; a command that took more than 1 s to arrive is refused, except `AbortRun`; at most four commands per 100 ms pass, so that `B1` and `safety_monitor` always find room in their queues.
 - **KiCad wrapper:** ungoverned spike, **no Python anywhere** (lead decision) — native agent access or a C++ wrapper; flash/debug automation likewise runs through OpenOCD driven from C++. If the wrapper becomes a governed tool it binds `cpp23_tech_spec.md` (delta confirmation).
 - **Phase names:** a profile holds `preheat`, `soak` and `reflow` segments. `cool` is added to every run by the engine and cannot be stored, so no profile can leave it out.

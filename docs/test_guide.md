@@ -12,7 +12,8 @@
 | `scripts/test.sh --sim` | **Interactive host simulator (`reflow_sim`)** — live REPL over the real Phase 0 stack + fake STM32F746 HAL. |
 | `scripts/test.sh --sim-demo` | **Guided host simulation walkthrough** — prints all 7 observable scenarios end-to-end. |
 | `scripts/test.sh --sim-run [args]` | **Reflow run on a simulated oven** — the real application, printed as a live curve (S3-SIM-1). |
-| `scripts/test.sh --sim-ui [args]` | **Browser simulator** — the real application on a simulated oven, with controls and fault injection (S3-SIM-2). `--board` shows the real board instead, view only. |
+| `scripts/test.sh --sim-ui [args]` | **Browser simulator** — the real application on a simulated oven, with controls and fault injection (S3-SIM-2). `--board` shows the real board instead, view only; `--board --control` also commands it (S3-HW-5). |
+| `scripts/test.sh --link [--view]` | **Real board from the terminal** — watches it and sends commands over the host link (S3-HW-5). `StartRun` switches the heater output on. |
 | `scripts/test.sh --on-target` | Probes ST-Link via OpenOCD and flashes `target-debug` when a board is attached. |
 
 ---
@@ -205,3 +206,19 @@ Nothing on the board can start a run yet, so the heater must stay OFF throughout
 - **What to expect:** the usual 1 Hz sensing line with `state=VALID faults=0x0000 ssr=OFF`, and `D1` dark. Leave it for 10 minutes: no unexpected `last reset` line may appear.
 - **How to break it:** press `B1` a few times. Nothing changes, because there is no run to stop.
 - **Fails if:** `ssr=ON` or `phase=` ever appears, `D1` lights, or the board resets by itself.
+
+### S3-HW-5: Host Link on the Board (`P3.S3.T1`, SELV bench only)
+
+**From here on a computer can switch the heater output on.** No mains anywhere near the setup, and nothing on the output side of the SSR. `D1` shows what the heater would do. Keep a hand near `B1`.
+
+- **How to run:** `scripts/build.sh target-debug`, `scripts/flash.sh target-debug`, then `scripts/test.sh --sim-ui --board --control` and open the address it prints (through your tunnel, if you work from another computer). Close `scripts/monitor.sh` first: only one program can use the port.
+- **What to expect:** the tag *REAL BOARD · CONTROL*, live values, no faults, blue `LD2` lit.
+- **Steps:**
+  1. Press *StartRun* and confirm. The state becomes `PREHEAT`, *SSR* goes ON, and `D1` lights up in time with it. Nothing heats the thermocouple, so after one to two minutes the run stops by itself: `F15 NO_TEMP_RISE`, or `TOO_SLOW`. That is the correct result.
+  2. *ResetFault*, start again, then *AbortRun*. `D1` goes dark within a moment and stays dark.
+  3. Start again, then close the program with Ctrl-C. `LD2` goes out, and after 3 s red `LD3` blinks while `D1` keeps working. Press `B1`: `D1` goes dark and `LD3` stops.
+  4. Start the program again. It reports how the run ended (`RunAborted`, `REQUESTED`, by `SYSTEM`).
+  5. Start a run and pull one thermocouple wire. The run aborts with `F1`, `D1` goes dark, `LD3` is steady.
+- **Also try:** `scripts/test.sh --link` in a terminal: `start sac305`, `abort`, `role admin`, `quit`. `scripts/monitor.sh` still shows the 1 Hz text when nothing else is connected.
+- **Fails if:** `D1` lights without a run, stays lit more than a second after an abort, `B1` or a fault, or the board restarts by itself.
+- **Without a board:** run `build/host-debug/reflow_board_sim`, and give the name it prints to `scripts/test.sh --link <name>` or to `--sim-ui --board --control --device <name>`.
