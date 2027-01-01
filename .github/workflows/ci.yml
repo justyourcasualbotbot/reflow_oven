@@ -16,51 +16,65 @@ permissions:
   contents: read
 
 jobs:
-  gates:
-    name: build / test / lint / format
+  # The toolchain image is a 770 MB download from a server that is sometimes very slow (5 minutes on a
+  # good day, 50 on a bad one). So it is built once and kept. The Dockerfile pins every package, which
+  # means its hash names the contents. GitHub drops a saved image that was not used for a week.
+  image:
+    name: toolchain image
     runs-on: ubuntu-latest
-    timeout-minutes: 30 # a stuck download must not run for the 6 hours GitHub allows by default
+    timeout-minutes: 90
+    outputs:
+      key: ${{ steps.saved.outputs.cache-primary-key }}
     steps:
-      - name: Checkout reflow_oven
-        uses: actions/checkout@v4
-
       - name: Checkout ws-workspaces/stm32
         uses: actions/checkout@v4
         with:
           repository: "ws-workspaces/stm32"
           ref: v0.2.0 # fixes the exact compiler and tools; the Dockerfile there pins every package
-          path: ws-workspaces/stm32
 
-      # Building the image downloads the whole toolchain (4 to 9 minutes, sometimes much longer), so
-      # the finished image is kept. The Dockerfile pins every package, so its hash names the contents.
-      - name: Look for the saved workspace image
-        id: image
+      - name: Look for the saved image
+        id: saved
         uses: actions/cache/restore@v6
         with:
           path: stm32-image.tar.zst
-          key: stm32-image-${{ runner.arch }}-${{ hashFiles('ws-workspaces/stm32/Dockerfile') }}
+          key: stm32-image-${{ runner.arch }}-${{ hashFiles('Dockerfile') }}
+          lookup-only: true
 
-      - name: Load the saved workspace image
-        if: steps.image.outputs.cache-hit == 'true'
+      - name: Build the image
+        if: steps.saved.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          docker build -t ws-workspaces-stm32:latest .
+          docker save ws-workspaces-stm32:latest | zstd -T0 -q -o stm32-image.tar.zst
+
+      - name: Save the image
+        if: steps.saved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: stm32-image.tar.zst
+          key: ${{ steps.saved.outputs.cache-primary-key }}
+
+  gates:
+    name: build / test / lint / format
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # the checks take about 3 minutes; GitHub's own limit is 6 hours
+    steps:
+      - name: Checkout reflow_oven
+        uses: actions/checkout@v4
+
+      - name: Fetch the saved image
+        uses: actions/cache/restore@v6
+        with:
+          path: stm32-image.tar.zst
+          key: ${{ needs.image.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: Load the image (ws-workspaces-stm32:latest)
         run: |
           set -o pipefail
           zstd -dc stm32-image.tar.zst | docker load
           rm stm32-image.tar.zst
-
-      - name: Build workspace image (ws-workspaces-stm32:latest)
-        if: steps.image.outputs.cache-hit != 'true'
-        run: |
-          set -o pipefail
-          docker build -t ws-workspaces-stm32:latest ws-workspaces/stm32
-          docker save ws-workspaces-stm32:latest | zstd -T0 -q -o stm32-image.tar.zst
-
-      # Saved here, not at the end, so a failing test does not throw the image away.
-      - name: Save the workspace image
-        if: steps.image.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: stm32-image.tar.zst
-          key: ${{ steps.image.outputs.cache-primary-key }}
 
       - name: "Gate 1: build host + target presets and check flash/RAM budgets"
         run: docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e WS_WORKSPACE=stm32 ws-workspaces-stm32:latest bash scripts/build.sh all
