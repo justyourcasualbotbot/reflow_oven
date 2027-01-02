@@ -21,6 +21,7 @@ import os
 import pathlib
 import queue
 import re
+import select
 import signal
 import socket
 import subprocess
@@ -524,6 +525,48 @@ def open_server(host, port):
         raise SystemExit(f"sim-ui: error: cannot listen on {host}:{port}: {err.strerror}.{hint}")
 
 
+def listener(port):
+    """The process that listens on this port: its pid, 0 if it is another user's, None if nobody."""
+    sockets = set()
+    for line in pathlib.Path("/proc/net/tcp").read_text().splitlines()[1:]:
+        fields = line.split()
+        if fields[3] == "0A" and int(fields[1].split(":")[1], 16) == port:  # 0A: listening
+            sockets.add(f"socket:[{fields[9]}]")
+    if not sockets:
+        return None
+    for fd in pathlib.Path("/proc").glob("[0-9]*/fd/*"):
+        try:
+            if os.readlink(fd) in sockets:
+                return int(fd.parts[2])
+        except OSError:
+            continue  # it ended, or belongs to someone else
+    return 0
+
+
+def stop_server(port):
+    """Stops the page server on this port, started from any terminal. Leaves other programs alone."""
+    pid = listener(port)
+    if pid is None:
+        print(f"[sim-ui] not running: nothing listens on port {port}")
+        return
+    try:
+        handle = os.pidfd_open(pid) if pid else None
+        command = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if pid else []
+    except (ProcessLookupError, FileNotFoundError):
+        print("[sim-ui] stopped")  # it ended by itself just now
+        return
+    if not any(pathlib.PurePath(os.fsdecode(part)).name == "bridge.py" for part in command[:3]):
+        raise SystemExit(f"sim-ui: error: port {port} belongs to another program, which was left alone")
+    try:
+        signal.pidfd_send_signal(handle, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    # It may need a few seconds to let go of the board.
+    if not select.select([handle], [], [], 15)[0]:
+        raise SystemExit(f"sim-ui: error: process {pid} did not stop within 15 s")
+    print("[sim-ui] stopped")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="scripts/test.sh --sim-ui", description="Browser simulator.")
     ap.add_argument("--board", action="store_true", help="show the real board (view only)")
@@ -535,8 +578,12 @@ def main():
     ap.add_argument("--device", default="/dev/ttyACM0", help="with --control (default: %(default)s)")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help="default: %(default)s")
     ap.add_argument("--bind", help="address to listen on (default: this computer only)")
+    ap.add_argument("--stop", action="store_true", help="stop the page server on --port, then exit")
     ap.add_argument("--sim", default=ROOT / "build/host-debug/reflow_ui_sim", help=argparse.SUPPRESS)
     args = ap.parse_args()
+    if args.stop:
+        stop_server(args.port)
+        return
 
     # A container's own loopback cannot be reached from outside, but its address can.
     in_container = os.path.exists("/.dockerenv")

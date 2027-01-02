@@ -12,7 +12,7 @@
 #                arguments after it go to the simulator, for example: sac305 button=100
 #   --sim-ui:    the same simulated oven in the browser; prints the address to open. Add --board to
 #                watch the real board instead (view only), --board --control to command it as well,
-#                --help for the other options.
+#                --help for the other options. --stop ends it from another terminal.
 #   --link:      watch and command the real board from this terminal. Type start sac305, abort,
 #                override 190, role admin, ... or quit. StartRun switches the heater output on.
 
@@ -23,7 +23,7 @@ set -euo pipefail
 if [ "${1:-}" = "--sim-ui" ]; then
     shift
     cd "$(dirname "$0")/.."
-    scripts/build.sh host-debug
+    [ "${1:-}" = "--stop" ] || scripts/build.sh host-debug
     exec python3 -B tests/sim/ui/bridge.py "$@"
 fi
 if [ "${1:-}" = "--link" ]; then

@@ -13,12 +13,15 @@ scripts/build.sh [<preset>|all]        # default: host-debug; --help lists the p
 scripts/test.sh                        # host tests on every host preset, one of them with sanitizers
 scripts/test.sh --sim                  # try the firmware on the PC, no board needed
 scripts/test.sh --sim-ui               # the firmware on a simulated oven, in the browser
+scripts/test.sh --sim-ui --stop        # stop that page from another terminal
 scripts/test.sh --link                 # watch and command the real board from the terminal
 scripts/flash.sh [target-debug|target-release]
 scripts/monitor.sh                     # serial output from the board
 scripts/lint.sh
 scripts/format.sh [--check]
 ```
+
+`t3.json` offers the browser page and the tests as actions in T3 Code. T3 keeps its own copy, so after changing the file, import the action again (Settings → Projects → Actions).
 
 Before the first build, and after any change to `deps.json`, fetch the pinned libraries:
 

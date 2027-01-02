@@ -1,0 +1,10 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "scripts": [
+    { "name": "Start simulator", "icon": "play", "command": "scripts/test.sh --sim-ui" },
+    { "name": "Start board view", "icon": "play", "command": "scripts/test.sh --sim-ui --board" },
+    { "name": "Start board control (bench only)", "icon": "debug", "command": "scripts/test.sh --sim-ui --board --control" },
+    { "name": "Stop server", "icon": "configure", "command": "scripts/test.sh --sim-ui --stop" },
+    { "name": "Run tests", "icon": "test", "command": "~/skills/memory-guard/scripts/memguard run --need 3G --jobs 4 -- scripts/test.sh" }
+  ]
+}

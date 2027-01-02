@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -550,6 +551,27 @@ class HttpTest(unittest.TestCase):
     def test_a_busy_port_is_an_error(self):
         with self.assertRaisesRegex(SystemExit, "already running"):
             bridge.open_server("127.0.0.1", self.server.server_port)
+
+    def test_stop_ends_the_page_server_only(self):
+        def stop(port):
+            return subprocess.run([sys.executable, "-B", script, "--stop", "--port", str(port)],
+                                  capture_output=True, text=True, timeout=20)
+
+        script = bridge.HERE / "bridge.py"
+        served = subprocess.Popen([sys.executable, "-B", script, "--port", "0", "--sim", SIM],
+                                  stdout=subprocess.PIPE, text=True)
+        self.addCleanup(served.stdout.close)
+        self.addCleanup(served.wait)
+        self.addCleanup(served.kill)
+        port = next(int(m[1]) for line in served.stdout if (m := re.search(r":(\d+)/ ", line)))
+        self.assertIn("stopped", stop(port).stdout)
+        self.assertEqual(served.wait(timeout=1), 0)
+        again = stop(port)
+        self.assertEqual((again.returncode, "not running" in again.stdout), (0, True))
+
+        other = stop(self.server.server_port)  # this test program, not a page server
+        self.assertEqual((other.returncode, "another program" in other.stderr), (1, True))
+        self.assertEqual(self.post("pause"), 200)
 
     def test_a_page_sees_a_fault_and_the_recovery(self):
         c = self.connect()
