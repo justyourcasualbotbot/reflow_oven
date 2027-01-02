@@ -377,3 +377,19 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/protocol_host_link.md, docs/test_guide.md (S3-HW-5), docs/project_plan.md (notes for P3.S4.T1, P4 and P5 under P3.S3.T1)
 - commit: see branch P3.S3.T1-host-link
 - notes: lead decisions in docs/project_understanding.md §14. The first review (Neon) found three critical faults, all fixed and now covered by tests: a flood of commands kept `B1` from aborting, the same flood hid the heater state from `safety_monitor` (F3, F5, F15), and a delayed `StartRun` could start the heater after a break or restart. It also found five major ones in the tools, the page and the checks of `GetStatus` and `KeepAlive`, fixed as well. A second review confirmed the critical fixes and found four major faults, all fixed: `StartRun` was possible before the first telemetry after a start, and `reflow_link` took the wrap of the clock for a restart, sent commands before it knew the board's time, and sent a command whose predecessor the oven had refused. One of these fixes made the link drop on the real board whenever a millisecond passed while it read, which no test with a standing clock could show; fixed, with a test. A third review found the firmware sound, and two major faults around it, fixed: two tests of the tools checked nothing, and `reflow_link` took a lost answer for a yes. The fourth review: fit to commit. Left as it is: `reflow_link` may miss a restart of the oven after more than 24 days of uptime, for a minute and a half in every 100 minutes; after a full line, the computer may get one old event before the newest 16. The message structs moved from `reflow_events.h` to `reflow_messages.h`, so bus and wire share one definition. The UART got an interrupt-driven mode in the public `ws-hal-stm32f7-embedded-c` `v0.7.0` (two Neon reviews: 3 major and 3 minor fixed, then fit to release). The old firmware, just before it was replaced, showed `faults=0x0408` after 97 minutes: `SENSOR_NOISE` and `UNCOMMANDED_HEAT`, heater OFF. The cause is unknown, because flashing cleared it; the lead was asked. CI: the toolchain image, a 770 MB download, is now fetched by its own job and kept; before, one run hung and another hit the new 30-minute limit.
+
+## P3.S3.T1 — actions in T3 Code
+- date: 2027-01-02
+- outcome: done
+- tests: 16/16 suites on host-debug, host-release, host-disco-debug and host-asan, run through the `Run tests` action's own command; `test_stop_ends_the_page_server_only` is new. Each start action (simulator, board view, board control) was started and stopped from a shell, and left no container, process or open port behind; no run was started. The lead confirmed the buttons in T3 Code
+- handoff: README.md, docs/test_guide.md (S3-SIM-2)
+- commit: see branch P3.S3.T1-host-link
+- notes: lead request. `t3.json` has actions to start the simulator, the board view and the board control, to stop any of them, and to run the tests. T3 Code keeps its own copy of the actions. `scripts/test.sh --sim-ui --stop` is new: it stops the page server on the port and leaves any other program there alone. Not reviewed by another model: a small change to host tooling.
+
+## P3.S3.T1 — closeout: approved by the lead
+- date: 2027-01-02
+- outcome: done
+- tests: S3-HW-5 passed on the NUCLEO-F767ZI SELV bench, all six steps, run by the lead with the firmware of 8113caa. CI green on 8113caa
+- handoff: docs/project_plan.md (notes for P3.S4.T1, P4 and P5 under P3.S3.T1)
+- commit: see branch P3.S3.T1-host-link
+- notes: lead approved the merge to main (Gate 4). The `faults=0x0408` that the entry for the host link left open: the lead touched the thermocouple that afternoon, and during the tests before. That fits both faults, a jumping reading and a rise with the heater OFF.
