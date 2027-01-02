@@ -393,3 +393,11 @@ Append-only execution log — one entry per Task ID (base §1). Never edited aft
 - handoff: docs/project_plan.md (notes for P3.S4.T1, P4 and P5 under P3.S3.T1)
 - commit: see branch P3.S3.T1-host-link
 - notes: lead approved the merge to main (Gate 4). The `faults=0x0408` that the entry for the host link left open: the lead touched the thermocouple that afternoon, and during the tests before. That fits both faults, a jumping reading and a rise with the heater OFF.
+
+## P3.S3.T1 — smaller toolchain image
+- date: 2027-01-02
+- outcome: done
+- tests: in the new image: 16/16 suites on host-debug, host-release, host-disco-debug and host-asan; clang-tidy 0 findings; format check clean; all target presets build. The target-debug, target-release, target-disco-debug and target-disco-release firmware is identical, byte for byte, to the firmware built with the old image
+- handoff: .github/workflows/ci.yml
+- commit: see branch P3.S3.T1-toolchain-image
+- notes: lead decision: `ws-workspaces/stm32` `v0.3.0` leaves out the C++ library for ARM, which C firmware does not use. The image is 2.45 GB instead of 5.25 GB. STM32 C++ firmware gets its own image, `stm32-cpp`, when a project first needs it; the lead's embedded C++20 spec says so.

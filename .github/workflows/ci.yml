@@ -16,9 +16,10 @@ permissions:
   contents: read
 
 jobs:
-  # The toolchain image is a 770 MB download from a server that is sometimes very slow (5 minutes on a
-  # good day, 50 on a bad one). So it is built once and kept. The Dockerfile pins every package, which
-  # means its hash names the contents. GitHub drops a saved image that was not used for a week.
+  # The toolchain image is a 310 MB download from a server that is sometimes very slow: the 770 MB of
+  # v0.2.0 took 5 minutes on a good day and 50 on a bad one. So it is built once and kept. The
+  # Dockerfile pins every package, which means its hash names the contents. GitHub drops a saved image
+  # that was not used for a week.
   image:
     name: toolchain image
     runs-on: ubuntu-latest
@@ -30,7 +31,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: "ws-workspaces/stm32"
-          ref: v0.2.0 # fixes the exact compiler and tools; the Dockerfile there pins every package
+          ref: v0.3.0 # fixes the exact compiler and tools; the Dockerfile there pins every package
 
       - name: Look for the saved image
         id: saved
